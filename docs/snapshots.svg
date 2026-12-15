@@ -1,18 +1,30 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 238" role="img">
-<title>Three snapshots of one key</title>
-<rect x="0" y="0" width="900" height="238" rx="4" fill="#f6f8fa"/>
-<text x="28" y="36" font-family="Arial, sans-serif" font-size="17" font-weight="500" fill="#172b40">KEY   /   price</text>
-<text x="565" y="36" font-family="Arial, sans-serif" font-size="16" font-weight="700" fill="#00685d">READ AT SEQUENCE 2</text>
-<rect x="28" y="57" width="266" height="107" rx="4" fill="#e2e9ef"/>
-<text x="46" y="89" font-family="Arial, sans-serif" font-size="15" font-weight="500" fill="#172b40">SEQUENCE  1</text>
-<text x="46" y="139" font-family="Arial, sans-serif" font-size="26" font-weight="700" fill="#172b40">PUT  42</text>
-<text x="46" y="207" font-family="Arial, sans-serif" font-size="19" font-weight="500" fill="#172b40">Returns  42</text>
-<rect x="316" y="57" width="266" height="107" rx="4" fill="#00685d"/>
-<text x="334" y="89" font-family="Arial, sans-serif" font-size="15" font-weight="500" fill="white">SEQUENCE  2</text>
-<text x="334" y="139" font-family="Arial, sans-serif" font-size="26" font-weight="700" fill="white">PUT  55</text>
-<text x="334" y="207" font-family="Arial, sans-serif" font-size="19" font-weight="700" fill="#00685d">Returns  55</text>
-<rect x="604" y="57" width="266" height="107" rx="4" fill="#e2e9ef"/>
-<text x="622" y="89" font-family="Arial, sans-serif" font-size="15" font-weight="500" fill="#172b40">SEQUENCE  3</text>
-<text x="622" y="139" font-family="Arial, sans-serif" font-size="26" font-weight="700" fill="#172b40">DELETE</text>
-<text x="622" y="207" font-family="Arial, sans-serif" font-size="19" font-weight="500" fill="#172b40">Returns  absent</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 228" role="img">
+<title>Version history for price. A snapshot at sequence two sees 55 even after deletion.</title>
+<style>
+  svg{color:#24292f}
+  text{fill:currentColor;font:16px Menlo,Consolas,monospace}
+  .note{font:italic 18px Georgia,serif}
+  .cursor{color:#3367a2}
+  @media(prefers-color-scheme:dark){svg{color:#e0e4e8}.cursor{color:#88bafa}}
+</style>
+<text x="12" y="28">price</text>
+<g text-anchor="middle">
+  <text x="155" y="28">put(42)</text>
+  <text x="399" y="28">put(55)</text>
+  <text x="643" y="28">delete()</text>
+</g>
+<path stroke="currentColor" opacity=".3" stroke-dasharray="3 5" d="M155 41V169M643 41V169"/>
+<path stroke="currentColor" fill="none" d="M12 169H822l-8-4m8 4-8 4"/>
+<path stroke="currentColor" stroke-width="2" fill="none" d="M155 118H399M399 70H643"/>
+<path stroke="currentColor" stroke-width="2" stroke-dasharray="6 5" d="M643 144H821"/>
+<g fill="currentColor"><circle cx="155" cy="118" r="4"/><circle cx="643" cy="144" r="4"/></g>
+<text x="169" y="108">42</text><text x="657" y="134" class="note">absent</text>
+<g class="cursor">
+  <path stroke="currentColor" stroke-dasharray="4 3" d="M399 41V169"/>
+  <circle cx="399" cy="70" r="5" fill="currentColor"/>
+  <text x="414" y="61">55</text>
+  <text x="414" y="107" class="note">get_at("price", 2) → 55</text>
+</g>
+<g text-anchor="middle"><text x="155" y="195">1</text><text x="399" y="195" class="cursor">2</text><text x="643" y="195">3</text></g>
+<text x="12" y="195" class="note">sequence</text>
 </svg>
