@@ -60,13 +60,10 @@ impl MemTable {
     }
 
     fn visible(versions: &[Version], snapshot: u64) -> Option<&[u8]> {
-        // Stop at the newest visible tombstone rather than reviving older data.
-        versions
-            .iter()
-            .rev()
-            .find(|v| v.sequence <= snapshot)?
-            .value
-            .as_deref()
+        // Versions are appended in sequence order. Include tombstones in the
+        // search so deleted keys cannot fall back to an older value.
+        let end = versions.partition_point(|v| v.sequence <= snapshot);
+        versions[..end].last()?.value.as_deref()
     }
 
     pub fn get_at(&self, key: &[u8], snapshot: u64) -> Result<Option<&[u8]>, Error> {
