@@ -14,3 +14,14 @@
 - Next: framed/checksummed WAL with explicit incomplete-tail and write-failure
   policy. See [ROADMAP.md](ROADMAP.md). CI configuration is included but has not
   run on a remote host; no GitHub repository has been created or published.
+
+### Bounded WAL codec
+
+- Added versioned put/delete framing with explicit little-endian fields, bounded
+  lengths and independent header/record CRC-32. A flipped plausible length is
+  detected before it can be treated as a torn payload.
+- Nine tests pass (0.21 s); fmt and clippy with warnings denied also pass. Codec
+  tests cover every truncated prefix, payload damage, invalid headers, exact size
+  limits, empty values, byte order and concatenated-record prefix consumption.
+- This is a record format only: no file append/fsync, durable acknowledgment,
+  writer lock, SSTable or q IPC path is implemented. Next: append/replay policy.

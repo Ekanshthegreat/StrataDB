@@ -14,5 +14,6 @@ cargo clippy --offline --all-targets -- -D warnings
 hides the key without deleting history needed by an older read. Scans use
 bytewise ordering and a half-open range. Watermarks are local to one memtable.
 
-The next layer is a framed, checksummed write-ahead log and restart replay.
+A bounded, checksummed [WAL record codec](docs/WAL.md) is implemented. File
+append, sync and restart replay are the next layer.
 [Milestones and evidence](docs/engineering/ROADMAP.md).

@@ -1,4 +1,6 @@
 //! Ordered in-memory versions. Persistence and transaction isolation are not implemented.
+pub mod wal;
+
 use std::collections::BTreeMap;
 
 #[derive(Debug, PartialEq, Eq)]
