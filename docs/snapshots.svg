@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 238" role="img">
+<title>Three snapshots of one key</title>
+<rect x="0" y="0" width="900" height="238" rx="4" fill="#f6f8fa"/>
+<text x="28" y="36" font-family="Arial, sans-serif" font-size="17" font-weight="500" fill="#172b40">KEY   /   price</text>
+<text x="565" y="36" font-family="Arial, sans-serif" font-size="16" font-weight="700" fill="#00685d">READ AT SEQUENCE 2</text>
+<rect x="28" y="57" width="266" height="107" rx="4" fill="#e2e9ef"/>
+<text x="46" y="89" font-family="Arial, sans-serif" font-size="15" font-weight="500" fill="#172b40">SEQUENCE  1</text>
+<text x="46" y="139" font-family="Arial, sans-serif" font-size="26" font-weight="700" fill="#172b40">PUT  42</text>
+<text x="46" y="207" font-family="Arial, sans-serif" font-size="19" font-weight="500" fill="#172b40">Returns  42</text>
+<rect x="316" y="57" width="266" height="107" rx="4" fill="#00685d"/>
+<text x="334" y="89" font-family="Arial, sans-serif" font-size="15" font-weight="500" fill="white">SEQUENCE  2</text>
+<text x="334" y="139" font-family="Arial, sans-serif" font-size="26" font-weight="700" fill="white">PUT  55</text>
+<text x="334" y="207" font-family="Arial, sans-serif" font-size="19" font-weight="700" fill="#00685d">Returns  55</text>
+<rect x="604" y="57" width="266" height="107" rx="4" fill="#e2e9ef"/>
+<text x="622" y="89" font-family="Arial, sans-serif" font-size="15" font-weight="500" fill="#172b40">SEQUENCE  3</text>
+<text x="622" y="139" font-family="Arial, sans-serif" font-size="26" font-weight="700" fill="#172b40">DELETE</text>
+<text x="622" y="207" font-family="Arial, sans-serif" font-size="19" font-weight="500" fill="#172b40">Returns  absent</text>
+</svg>

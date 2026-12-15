@@ -1,19 +1,28 @@
 # StrataDB
 
-A Rust storage-engine project. The first increment implements a versioned,
-ordered memtable with byte keys, tombstones and reads at a sequence watermark.
-It is in-memory only. It is not yet a persistent database or a transaction engine.
+A Rust storage engine for reading earlier versions of a key. The current implementation keeps history in memory.
+
+[Memtable](src/lib.rs) · [WAL format](docs/WAL.md) · [Roadmap](docs/engineering/ROADMAP.md) · [CI](https://github.com/Ekanshthegreat/StrataDB/actions/workflows/check.yml)
+
+## What survives a delete?
+
+![At sequence one the key holds 42, at two it holds 55, and at three it is deleted. A read at two still returns 55.](docs/snapshots.svg)
+
+A `BTreeMap` keeps keys in byte order. Each key owns an append-only list of versions.
+A read binary-searches for the last version at or before its snapshot.
+A delete writes a tombstone, so older snapshots still work.
+
+## Run the checks
+
+Rust 1.82+ · no external crates
 
 ```sh
 cargo test --offline
 cargo clippy --offline --all-targets -- -D warnings
 ```
 
-`put` and `delete` append monotonically numbered versions. `get_at` and
-`scan_at` select the latest version visible at that watermark. A tombstone
-hides the key without deleting history needed by an older read. Scans use
-bytewise ordering and a half-open range. Watermarks are local to one memtable.
+The tests compare snapshot reads with an independent command history.
+The [write-ahead log codec](src/wal.rs) checks record lengths and checksums.
+Writing records to disk and replaying them after restart are still pending.
 
-A bounded, checksummed [WAL record codec](docs/WAL.md) is implemented. File
-append, sync and restart replay are the next layer.
-[Milestones and evidence](docs/engineering/ROADMAP.md).
+[MIT](LICENSE)
