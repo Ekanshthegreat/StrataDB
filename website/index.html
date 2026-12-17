@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>stratadb(3) — Snapshot reads and log replay</title>
+<style>
+body{margin:2em auto;padding:0 1em;max-width:52em;color:#1c241e;background:#fff;font:16px/1.5 system-ui,sans-serif}
+header,footer,nav,h1,h2,code,pre{font-family:Menlo,Consolas,monospace}
+header,footer{display:flex;justify-content:space-between;border-bottom:1px solid;padding:.55em 0;font-size:.88em}
+footer{border-top:1px solid;border-bottom:none;margin-top:3em}
+h1{font-size:1.9em;margin:1em 0 0}
+h2{font-size:.95em;margin:2em 0 .5em;color:#17563c}
+a{color:#165a41;text-underline-offset:3px}
+p,pre,nav{margin:.65em 0 .65em 3rem}
+pre,nav,code{font-size:.9em}
+pre{line-height:1.55;overflow:auto}
+pre{border-left:2px solid #9ab5a6;padding-left:1em}
+nav{display:flex;gap:1.4em;flex-wrap:wrap}
+section{display:grid;grid-template-columns:auto 1fr;align-items:start;gap:2em}
+section p{margin-left:0}
+@media(max-width:700px){section{display:block}p,pre,nav{margin-left:0}header span{display:none}pre{font-size:13px}nav{gap:.8em}}
+</style>
+<header>STRATADB(3)<span>Rust library reference</span>STRATADB(3)</header>
+<main>
+<h1>StrataDB</h1>
+<p>A Rust storage engine for versioned keys. Read an earlier value after an overwrite or delete, then reconstruct the same history from a write-ahead log.</p>
+<nav><a href="https://github.com/Ekanshthegreat/StrataDB">Source</a><a href="doc/stratadb/">API reference</a><a href="https://github.com/Ekanshthegreat/StrataDB/blob/main/docs/WAL.md">File format</a></nav>
+<h2>SYNOPSIS</h2>
+<pre>let mut db = MemTable::default();
+db.put(b"price".to_vec(), b"42".to_vec())?;
+db.put(b"price".to_vec(), b"55".to_vec())?;
+let snapshot = db.snapshot();
+db.delete(b"price".to_vec())?;
+
+db.get_at(b"price", snapshot)?  // Some(b"55")</pre>
+<h2>SNAPSHOT READS</h2>
+<p>The delete adds a tombstone at sequence 3. A read at sequence 2 stops just before it. The table below comes from replaying all three records and querying each snapshot.</p>
+<pre>Seq       Log bytes     Value
+@TRACE@</pre>
+<h2>RECORD LAYOUT</h2>
+<section>
+<pre>@DUMP@</pre>
+<p>Record 2, in hexadecimal. Offsets start at the beginning of the record. The first four bytes spell <code>STWL</code>. At offset <code>001c</code>, the key <code>price</code> begins. The next two bytes after the key are <code>35 35</code>, the ASCII digits of 55. The final four bytes hold the checksum.</p>
+</section>
+<h2>FAILURE BEHAVIOR</h2>
+<p>Remove the last byte of the log and <code>replay</code> returns <code>ReplayError::Incomplete</code>. Returning the first two records would silently restore a deleted key.</p>
+<h2>REPRODUCTION</h2>
+<p>From the <a href="https://github.com/Ekanshthegreat/StrataDB/blob/main/examples/walkthrough.rs">repository checkout</a>, run the example with Rust 1.82 or later. It generates this page and checks both the historical read and the truncated log.</p>
+<pre>cargo run --offline --example walkthrough &gt; target/index.html
+cargo doc --offline --no-deps</pre>
+</main>
+<footer>StrataDB<a href="https://github.com/Ekanshthegreat/StrataDB/blob/main/LICENSE">MIT license</a></footer>
+</html>
