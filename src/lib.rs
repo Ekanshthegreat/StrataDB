@@ -190,3 +190,30 @@ mod tests {
         }
     }
 }
+
+/// Rebuild a full log starting at sequence one. No partial table escapes on error.
+pub fn replay(mut bytes: &[u8]) -> Result<MemTable, ReplayError> {
+    let mut table = MemTable::default();
+    while !bytes.is_empty() {
+        let wal::Decoded::Complete { record, consumed } =
+            wal::decode(bytes).map_err(ReplayError::Corrupt)?
+        else {
+            return Err(ReplayError::Incomplete);
+        };
+        if table.snapshot().checked_add(1) != Some(record.sequence) {
+            return Err(ReplayError::Sequence);
+        }
+        table
+            .append(record.key, record.value)
+            .map_err(|_| ReplayError::Sequence)?;
+        bytes = &bytes[consumed..];
+    }
+    Ok(table)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReplayError {
+    Corrupt(wal::Error),
+    Incomplete,
+    Sequence,
+}
