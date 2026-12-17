@@ -1,4 +1,5 @@
-//! Ordered in-memory versions. Persistence and transaction isolation are not implemented.
+//! Ordered versions and single-writer log recovery.
+pub mod journal;
 pub mod wal;
 
 use std::collections::BTreeMap;
