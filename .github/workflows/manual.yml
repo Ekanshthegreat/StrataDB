@@ -10,7 +10,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.82.0
       - run: cargo test --offline
       - run: |
-          cargo doc --offline --no-deps
+          cargo rustdoc --offline --lib -- --default-theme light --extend-css website/api.css
           mkdir public
           cargo run --offline --example walkthrough > public/index.html
           cp -R target/doc public/
