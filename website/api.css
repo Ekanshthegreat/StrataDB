@@ -1,0 +1,7 @@
+:root[data-theme="light"] {
+  --link-color: #174886;
+  --main-color: #1b2531;
+  --sidebar-background-color: #fff;
+  --headings-border-bottom-color: #aab4c3;
+}
+.main-heading h1 {font-family:Georgia,serif}

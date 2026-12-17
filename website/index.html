@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>StrataDB — Versioned storage in Rust</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;padding:0 24px;max-width:960px;color:#1b2531;background:white;font:18px/1.48 Georgia,serif}
+header,nav,footer{display:flex;align-items:center;flex-wrap:wrap}
+header{padding:29px 0 17px;border-bottom:3px double #173d75;justify-content:space-between;gap:12px}
+h1{display:flex;align-items:center;gap:10px;margin:0;font:bold 37px Georgia;letter-spacing:-1.4px;color:#173d75}
+nav,footer{gap:19px;font:15px Arial,sans-serif}
+a{color:#174886;text-underline-offset:3px}
+h2{font:bold 23px Georgia;margin:1.35em 0 .45em}
+p{margin:.6em 0;max-width:82ch}
+code,pre,button,output{font:15px/1.6 Menlo,Consolas,monospace}
+.log{display:flex;margin-top:24px}
+button{background:#eef2f8;color:#203b62;border:1px solid #8496af;padding:9px 0;cursor:pointer}
+button[aria-pressed=true]{background:#173d75;color:white}
+button:focus-visible{outline:3px solid #b85e16;outline-offset:2px;z-index:1}
+button:hover{text-decoration:underline}
+.ticks{display:flex;font:13px monospace;color:#515d72;margin:5px 0 22px}
+.ticks span{width:33.913%}
+.ticks span:last-child{width:auto;margin-left:auto}
+[hidden]{display:none}section{display:grid;grid-template-columns:1fr 1fr;gap:24px;align-items:start}
+pre{margin:0;white-space:pre}
+mark{background:#ffe6a1;color:inherit}
+output{display:block;font-weight:bold;color:#173d75}
+aside p{font-size:16px}
+figure{margin:0}
+figcaption{margin-top:16px;font-size:16px;border-bottom:1px solid #aab4c3;padding-bottom:14px}
+footer{margin:32px 0;border-top:1px solid #aab4c3;padding:15px 0}
+@media(max-width:760px){section{grid-template-columns:1fr;gap:15px}body{padding:0 15px;font-size:17px}button{font-size:12px}pre{font-size:clamp(11px,3.4vw,15px)}nav{font-size:14px;gap:12px}}
+</style>
+<header>
+<h1><svg width="58" height="51" viewBox="0 0 58 51" aria-hidden="true">
+<defs><path id="layer" d="M2 14 29 1 56 14 29 27Z" fill="white" stroke="currentColor" stroke-width="2"/></defs>
+<use href="#layer" y="21"/><use href="#layer" y="14"/><use href="#layer" y="7"/><use href="#layer"/>
+<path d="M9 14 29 5 49 14 29 23Z" fill="currentColor"/></svg>StrataDB</h1>
+<nav><a href="doc/stratadb/">Rust API</a><a href="https://github.com/Ekanshthegreat/StrataDB/blob/main/docs/WAL.md">Log format</a><a href="https://github.com/Ekanshthegreat/StrataDB">GitHub</a></nav>
+</header>
+<main>
+<h2>Versioned storage in Rust</h2>
+<p>StrataDB keeps a history of each key in memory. You can read a key as it appeared at an earlier point in time, even after a delete. The same reads work after replaying a write-ahead log.</p>
+<h2>What survives a delete?</h2>
+<p>We wrote <code>42</code> to <code>price</code>, replaced it with <code>55</code>, then deleted the key. Select a record to see its bytes and the value visible at that sequence.</p>
+<figure>
+<div class="log" role="group" aria-label="Log records">@BUTTONS@</div>
+<div class="ticks">@TICKS@</div>
+@DETAILS@
+<figcaption><i>Figure 1.</i> The complete log, in byte order. Offsets are decimal above and hexadecimal below. Highlighted bytes hold the key and value.</figcaption>
+</figure>
+<h2>Recovery</h2>
+<p>What if the last byte never reaches disk? The last record is missing part of its checksum. Skipping that record would bring back a deleted key, so <code>replay</code> returns <code>ReplayError::Incomplete</code>.</p>
+<p>The <a href="https://github.com/Ekanshthegreat/StrataDB/blob/main/examples/walkthrough.rs">Rust example</a> generates this figure and checks the truncated log. Run it from the repository root with Rust 1.82 or later.</p>
+<pre>cargo run --offline --example walkthrough</pre>
+</main>
+<footer><a href="https://github.com/Ekanshthegreat/StrataDB/blob/main/src/lib.rs">Memtable source</a><a href="https://github.com/Ekanshthegreat/StrataDB/tree/main/tests">Tests</a><a href="https://github.com/Ekanshthegreat/StrataDB/blob/main/LICENSE">MIT license</a></footer>
+<script>
+const buttons = document.querySelectorAll('.log button');
+for (const button of buttons) button.onclick = () => {
+  for (const item of buttons) {
+    const active = item === button;
+    item.setAttribute('aria-pressed', String(active));
+    document.getElementById(item.getAttribute('aria-controls')).hidden = !active;
+  }
+};
+</script>
+</html>
