@@ -1,4 +1,5 @@
-//! Ordered in-memory versions. Persistence and transaction isolation are not implemented.
+//! Ordered versions and single-writer log recovery.
+pub mod journal;
 pub mod wal;
 
 use std::collections::BTreeMap;
@@ -192,11 +193,31 @@ mod tests {
 }
 
 /// Rebuild a full log starting at sequence one. No partial table escapes on error.
-pub fn replay(mut bytes: &[u8]) -> Result<MemTable, ReplayError> {
+pub fn replay(bytes: &[u8]) -> Result<MemTable, ReplayError> {
+    replay_reader(bytes)
+}
+
+/// Accepts a buffered file or byte slice. Only complete record boundaries allow EOF.
+pub fn replay_reader(mut reader: impl std::io::BufRead) -> Result<MemTable, ReplayError> {
     let mut table = MemTable::default();
-    while !bytes.is_empty() {
-        let wal::Decoded::Complete { record, consumed } =
-            wal::decode(bytes).map_err(ReplayError::Corrupt)?
+    let mut frame = Vec::new();
+    loop {
+        match reader.fill_buf() {
+            Ok([]) => return Ok(table),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(ReplayError::Io(e.kind())),
+            Ok(_) => {}
+        }
+        let mut header = [0; wal::HEADER];
+        reader.read_exact(&mut header).map_err(read_error)?;
+        let len = wal::frame_len(&header).map_err(ReplayError::Corrupt)?;
+        frame.resize(len, 0);
+        frame[..wal::HEADER].copy_from_slice(&header);
+        reader
+            .read_exact(&mut frame[wal::HEADER..])
+            .map_err(read_error)?;
+        let wal::Decoded::Complete { record, .. } =
+            wal::decode(&frame).map_err(ReplayError::Corrupt)?
         else {
             return Err(ReplayError::Incomplete);
         };
@@ -206,13 +227,19 @@ pub fn replay(mut bytes: &[u8]) -> Result<MemTable, ReplayError> {
         table
             .append(record.key, record.value)
             .map_err(|_| ReplayError::Sequence)?;
-        bytes = &bytes[consumed..];
     }
-    Ok(table)
+}
+
+fn read_error(error: std::io::Error) -> ReplayError {
+    match error.kind() {
+        std::io::ErrorKind::UnexpectedEof => ReplayError::Incomplete,
+        kind => ReplayError::Io(kind),
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum ReplayError {
+    Io(std::io::ErrorKind),
     Corrupt(wal::Error),
     Incomplete,
     Sequence,
