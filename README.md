@@ -2,7 +2,7 @@
 
 A Rust storage engine for reading earlier versions of a key. The current implementation keeps history in memory.
 
-[Manual](https://ekanshthegreat.github.io/StrataDB/) · [Memtable](src/lib.rs) · [WAL format](docs/WAL.md) · [Roadmap](docs/engineering/ROADMAP.md) · [CI](https://github.com/Ekanshthegreat/StrataDB/actions/workflows/check.yml)
+[Interactive example](https://ekanshthegreat.github.io/StrataDB/) · [Memtable](src/lib.rs) · [WAL format](docs/WAL.md) · [Roadmap](docs/engineering/ROADMAP.md) · [CI](https://github.com/Ekanshthegreat/StrataDB/actions/workflows/check.yml)
 
 ## What survives a delete?
 
