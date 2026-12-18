@@ -4,6 +4,26 @@ A Rust storage engine for reading earlier versions of a key. A single writer syn
 
 [Interactive example](https://ekanshthegreat.github.io/StrataDB/) · [Memtable](src/lib.rs) · [WAL format](docs/WAL.md) · [Roadmap](docs/engineering/ROADMAP.md) · [CI](https://github.com/Ekanshthegreat/StrataDB/actions/workflows/check.yml)
 
+## Replay a price change
+
+From this checkout, install the local CLI and choose a new file.
+
+```sh
+cargo install --path . --locked --bin strata
+strata quotes.wal init
+strata quotes.wal put AAPL 245.30
+strata quotes.wal put AAPL 246.10
+strata quotes.wal delete AAPL
+strata quotes.wal get AAPL               # absent
+strata quotes.wal get AAPL --at 1        # "245.30"
+strata quotes.wal scan A B --at 2        # "AAPL" "246.10"
+strata quotes.wal inspect                # verified 3 records
+```
+
+Each command replays the whole log. Reads use a shared lock. A busy writer
+or damaged record stops the command. Arguments are UTF-8, output escapes
+binary bytes, and scans exclude the upper bound. Use the Rust API for batches.
+
 ## What survives a delete?
 
 ![At sequence one the key holds 42, at two it holds 55, and at three it is deleted. A read at two still returns 55.](docs/snapshots.svg)
