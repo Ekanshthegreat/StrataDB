@@ -1,5 +1,5 @@
-//! Versioned record codec only. File ownership, fsync and replay policy follow later.
-const HEADER: usize = 28;
+//! Versioned record codec. See the journal module for file ownership and sync ordering.
+pub(crate) const HEADER: usize = 28;
 pub const MAX_KEY_BYTES: usize = 64 * 1024;
 pub const MAX_VALUE_BYTES: usize = 1024 * 1024;
 
@@ -63,11 +63,31 @@ pub fn encode(record: &Record) -> Result<Vec<u8>, Error> {
 
 /// Decode one prefix; leave concatenated records to the caller. Lengths are
 /// checked before copying payloads. Incomplete does not authorize appending or
-/// skipping data; the later file-recovery layer must decide tail policy.
+/// skipping data; the journal rejects an incomplete tail.
 pub fn decode(input: &[u8]) -> Result<Decoded, Error> {
     if input.len() < HEADER {
         return Ok(Decoded::Incomplete);
     }
+    let (sequence, key_len, value_len) = header(&input[..HEADER])?;
+    let end = HEADER + key_len + value_len;
+    if input.len() < end + 4 {
+        return Ok(Decoded::Incomplete);
+    }
+    if checksum(&input[..end]) != u32::from_le_bytes(input[end..end + 4].try_into().unwrap()) {
+        return Err(Error::Checksum);
+    }
+    let record = Record {
+        sequence,
+        key: input[HEADER..HEADER + key_len].to_vec(),
+        value: (input[5] == 1).then(|| input[HEADER + key_len..end].to_vec()),
+    };
+    Ok(Decoded::Complete {
+        record,
+        consumed: end + 4,
+    })
+}
+
+fn header(input: &[u8]) -> Result<(u64, usize, usize), Error> {
     if &input[..4] != b"STWL" {
         return Err(Error::Magic);
     }
@@ -92,22 +112,12 @@ pub fn decode(input: &[u8]) -> Result<Decoded, Error> {
     if checksum(&input[..24]) != u32::from_le_bytes(input[24..28].try_into().unwrap()) {
         return Err(Error::Checksum);
     }
-    let end = HEADER + key_len + value_len;
-    if input.len() < end + 4 {
-        return Ok(Decoded::Incomplete);
-    }
-    if checksum(&input[..end]) != u32::from_le_bytes(input[end..end + 4].try_into().unwrap()) {
-        return Err(Error::Checksum);
-    }
-    let record = Record {
-        sequence,
-        key: input[HEADER..HEADER + key_len].to_vec(),
-        value: (input[5] == 1).then(|| input[HEADER + key_len..end].to_vec()),
-    };
-    Ok(Decoded::Complete {
-        record,
-        consumed: end + 4,
-    })
+    Ok((sequence, key_len, value_len))
+}
+
+pub(crate) fn frame_len(bytes: &[u8; HEADER]) -> Result<usize, Error> {
+    let (_, key, value) = header(bytes)?;
+    Ok(HEADER + key + value + 4)
 }
 
 #[cfg(test)]

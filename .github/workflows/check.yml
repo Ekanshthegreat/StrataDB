@@ -10,6 +10,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.82.0
         with:
           components: rustfmt, clippy
+      - run: cargo fetch --locked
       - run: cargo fmt --check
       - run: cargo clippy --offline --all-targets -- -D warnings
       - run: cargo test --offline --all-targets
