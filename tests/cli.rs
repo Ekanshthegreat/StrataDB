@@ -1,6 +1,9 @@
 use std::{fs, path::PathBuf, process::Command};
 use stratadb::journal::Journal;
 
+// Avoid forking another test's child while this process owns a journal lock.
+static PROCESS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 struct Log(PathBuf);
 
 impl Log {
@@ -39,6 +42,7 @@ impl Drop for Log {
 
 #[test]
 fn each_command_reopens_the_same_history() {
+    let _guard = PROCESS.lock().unwrap();
     let log = Log::new("quotes");
     log.check(&["put", "B", "42"], "sequence 1");
     log.check(&["put", "A", ""], "sequence 2");
@@ -54,6 +58,7 @@ fn each_command_reopens_the_same_history() {
 
 #[test]
 fn lock_and_checksum_errors_do_not_change_the_log() {
+    let _guard = PROCESS.lock().unwrap();
     let log = Log::new("guard");
     let mut writer = Journal::open(&log.0).unwrap();
     writer.append(vec![1], Some(vec![255])).unwrap();
