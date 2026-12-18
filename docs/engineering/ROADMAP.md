@@ -3,6 +3,9 @@
 Goal: reproduce the quotes available to a strategy at a given decision, including
 after a restart. Keep the Rust byte-key engine independent of the market schema.
 
+Track the numbered storage milestones below alongside the [market data and performance experiments](EXPERIMENTS.md).
+Start correctness checks and timing baselines with the first fixture. Each experiment has a prerequisite and a result to publish.
+
 ## First demonstration
 
 A trade occurs at exchange time 102. Which bid was available when the trade arrived?
@@ -65,6 +68,6 @@ Use integer ticks throughout. Times above are synthetic, in a single session.
   disk bytes and as-of query latency. Include hardware, compiler, seed, repetitions,
   sync policy and raw results. Label synthetic results. Compare indexed reads
   against a linear scan with identical visibility semantics.
-- Optional kdb+/q adapter: send bounded batches over IPC, retry across disconnects,
+- Planned kdb+/q adapter: send bounded batches over IPC, retry across disconnects,
   deduplicate by source identity and compare as-of joins and VWAP with the same
   reference. Publish q results only after running q. Keep the Rust build standalone.
