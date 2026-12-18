@@ -24,6 +24,6 @@ cargo clippy --offline --all-targets -- -D warnings
 The tests compare snapshot reads with an independent command history.
 The [write-ahead log codec](src/wal.rs) checks record lengths and checksums.
 Full-log replay rebuilds history from bytes and rejects gaps or torn records.
-File writes and disk sync are still pending.
+[Journal](src/journal.rs) creates new logs and syncs each append. Existing logs support replay only.
 
 [MIT](LICENSE)
