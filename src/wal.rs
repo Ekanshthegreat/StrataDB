@@ -1,4 +1,4 @@
-//! Versioned record codec only. File ownership, fsync and replay policy follow later.
+//! Versioned record codec. See the journal module for file ownership and sync ordering.
 pub(crate) const HEADER: usize = 28;
 pub const MAX_KEY_BYTES: usize = 64 * 1024;
 pub const MAX_VALUE_BYTES: usize = 1024 * 1024;
@@ -63,7 +63,7 @@ pub fn encode(record: &Record) -> Result<Vec<u8>, Error> {
 
 /// Decode one prefix; leave concatenated records to the caller. Lengths are
 /// checked before copying payloads. Incomplete does not authorize appending or
-/// skipping data; the later file-recovery layer must decide tail policy.
+/// skipping data; the journal rejects an incomplete tail.
 pub fn decode(input: &[u8]) -> Result<Decoded, Error> {
     if input.len() < HEADER {
         return Ok(Decoded::Incomplete);

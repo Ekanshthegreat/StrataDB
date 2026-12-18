@@ -21,11 +21,28 @@ corrupted lengths from masquerading as a torn payload. Lengths are bounded
 before payload copies. A complete record returns the consumed prefix length;
 the caller handles concatenated records. Short prefixes return Incomplete.
 
-Incomplete is not permission to skip bytes or append after an ignored tail. The
-file layer must define locking, fsync/ack ordering, incomplete-tail repair and
-writer poisoning after failed I/O. CRC detects accidental corruption, not
-malicious changes. No crash durability exists yet; the memtable remains in RAM.
+## Restart
 
-Tests cover standard CRC test data, byte order, put/delete/empty values, every
-truncated prefix, payload/checksum damage, bounded headers and exact size limits.
-Next: a single-writer append/replay layer and actual I/O failure injection.
+[Journal](../src/journal.rs) owns the file and the memtable. Callers get a
+shared reference to the table so they cannot bypass the log with a direct put.
+
+```text
+append   validate → write frame → sync_data → publish in memory → return sequence
+open     lock file → replay consecutive frames from 1 → resume at snapshot + 1
+```
+
+The lock lasts until the file closes. A second writer could otherwise read the
+same last sequence and assign the same number to a different update. All
+writers must respect the lock and leave the file in place.
+
+If a write or sync fails, the writer refuses further appends. A complete frame
+can survive even when the caller never received a reply. Reopen to inspect
+the recovered state before retrying. A partial frame, checksum mismatch or
+sequence gap stops recovery without trimming any bytes.
+
+Run `cargo test --test restart`. One process writes a bid at 1. A child
+deletes it at 2 and exits without cleanup. The parent reopens the log,
+reads both snapshots and writes an empty value at 3.
+
+This exercises process exit. Power loss and directory entry durability are
+outside the test. Replay scans the entire file and retains every version.
