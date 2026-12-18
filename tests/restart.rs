@@ -4,6 +4,10 @@ use stratadb::{
     wal::{encode, Record},
 };
 
+// A concurrent fork can keep a sibling test's file lock alive until exec.
+// Exclude process creation while checking immediate reopen after a failed replay.
+static PROCESS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 struct TempLog(PathBuf);
 
 impl TempLog {
@@ -37,6 +41,7 @@ fn resume_after_exit() {
     assert!(matches!(Journal::open(&log.0), Err(e) if e.kind() == io::ErrorKind::WouldBlock));
     drop(writer);
 
+    let _guard = PROCESS.lock().unwrap();
     let status = Command::new(env::current_exe().unwrap())
         .args(["--exact", "resume_after_exit"])
         .env(PATH_VAR, &log.0)
@@ -55,6 +60,7 @@ fn resume_after_exit() {
 
 #[test]
 fn damaged_logs_stay_byte_for_byte_intact() {
+    let _guard = PROCESS.lock().unwrap();
     let log = TempLog::new("damage");
     let frame = |sequence| {
         encode(&Record {
@@ -69,7 +75,13 @@ fn damaged_logs_stay_byte_for_byte_intact() {
     let reject = |tail: &[u8]| {
         let bytes = [first.as_slice(), tail].concat();
         fs::write(&log.0, &bytes).unwrap();
-        assert!(matches!(Journal::open(&log.0), Err(e) if e.kind() == io::ErrorKind::InvalidData));
+        let error = Journal::open(&log.0).err().expect("accepted corrupt log");
+        assert_eq!(
+            error.kind(),
+            io::ErrorKind::InvalidData,
+            "tail length {}: {error}",
+            tail.len()
+        );
         assert_eq!(fs::read(&log.0).unwrap(), bytes);
     };
     for cut in 1..second.len() {
