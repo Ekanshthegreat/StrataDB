@@ -14,7 +14,25 @@ pub struct Journal {
     failed: bool,
 }
 
+fn recover(file: &File) -> io::Result<MemTable> {
+    replay_reader(BufReader::new(file)).map_err(|error| match error {
+        ReplayError::Io(kind) => io::Error::from(kind),
+        other => io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("WAL replay failed: {other:?}"),
+        ),
+    })
+}
+
 impl Journal {
+    /// Read a consistent snapshot without requesting write access.
+    /// Once replay finishes, the returned table no longer needs the file lock.
+    pub fn read(path: impl AsRef<Path>) -> io::Result<MemTable> {
+        let file = File::open(path)?;
+        FileExt::try_lock_shared(&file)?;
+        recover(&file)
+    }
+
     pub fn create(path: impl AsRef<Path>) -> io::Result<Self> {
         let file = File::create_new(path)?;
         file.try_lock_exclusive()?;
@@ -30,13 +48,7 @@ impl Journal {
     pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
         let file = File::options().read(true).append(true).open(path)?;
         file.try_lock_exclusive()?;
-        let table = replay_reader(BufReader::new(&file)).map_err(|error| match error {
-            ReplayError::Io(kind) => io::Error::from(kind),
-            other => io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("WAL replay failed: {other:?}"),
-            ),
-        })?;
+        let table = recover(&file)?;
         Ok(Self {
             file,
             table,
