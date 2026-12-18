@@ -1,20 +1,45 @@
-# Storage-engine milestones
+# Point-in-time market data replay
 
-Start from a byte-key Rust library, not a SQL server or distributed database.
-The learning notes remain in the separate database_systems_engineering folder.
+Goal: reproduce the quotes available to a strategy at a given decision, including
+after a restart. Keep the Rust byte-key engine independent of the market schema.
 
-## Ordered increments
+## First demonstration
 
-1. **Versioned memtable.** Ordered byte keys; monotonic sequence numbers;
-   tombstones; reads and half-open scans at a watermark. Check overwrites,
-   delete/reinsert, boundaries and a seeded independent command log. Current step.
-2. **Framed WAL.** Versioned record header, bounded key/value lengths, sequence and
-   checksum. Append and sync before acknowledging a durable write. Test truncated
-   tails, bad checksums, invalid lengths and write/sync failures. Decide explicitly
-   whether a failed write poisons the writer; never append behind an ignored tail.
-3. **Open/replay.** Exclusive writer lock; rebuild the memtable and sequence from
-   valid records. Define initialization and directory-fsync assumptions. Restart
-   tests must distinguish acknowledged writes from unacknowledged partial writes.
+A trade occurs at exchange time 102. Which bid was available when the trade arrived?
+
+| Ingest sequence | Exchange time | Input | Bid visible for the trade |
+| --- | --- | --- | --- |
+| 1 | 100 | Quote A, bid 42 | — |
+| 2 | 102 | Trade T | 42 |
+| 3 | 101 | Late quote B, bid 43 | 43 |
+| 4 | 101 | Correct B to 44 | 44 |
+| 5 | 101 | Retract B | 42 |
+
+Re-querying at snapshot 2 must always return 42. Joining by exchange time
+alone leaks later information. Test the same five answers before and after replay.
+Use integer ticks throughout. Times above are synthetic, in a single session.
+
+## First release
+
+1. **Recovery.** Build on the memtable and framed WAL. Connect append, sync,
+   publication and exclusive reopen in one writer. Reject corruption and sequence
+   gaps. Crash before and after sync and verify every acknowledged record survives.
+   Report unacknowledged records separately. Never resume behind a torn tail.
+2. **Market adapter.** Start with a small checked-in synthetic fixture. Encode
+   session, symbol, exchange nanoseconds, source sequence and stable event ID in
+   byte-sortable keys. Keep ingest sequence as the snapshot watermark. Resolve
+   corrections at the original key. Restrict v1 corrections to price and size.
+   Reject conflicting duplicates and skip identical retransmissions on replay.
+   Test equal timestamps, multiple symbols, missing quotes and session boundaries.
+3. **Independent check.** Export the raw append history as Parquet via Arrow
+   batches in an optional adapter. In DuckDB, filter by watermark, resolve the
+   latest revision per ID, then drop tombstones. Break timestamp ties by source
+   sequence before an as-of join. Compare matched IDs and integer prices to Rust
+   and hand-written expectations. Keep this check independent of Rust query output.
+   Provide one command to run the fixture, restart and compare both paths.
+
+## Storage work after the demonstration
+
 4. **Immutable SSTables.** Sorted versioned records, block index and footer;
    validate corruption and range boundaries. Flush to a temporary file, sync,
    atomically install through a manifest, then retire covered WAL segments.
@@ -31,18 +56,15 @@ The learning notes remain in the separate database_systems_engineering folder.
 8. **Bound resource use.** Memtable flush threshold, cache capacity, compaction
    backlog and write-pressure policy. Run concurrent readers with a single writer
    only after lifetime and publication contracts are tested.
-9. **Release evidence.** CLI example, persistent restart demo, randomized reference
-   tests, fault-injection results and a reproducible block-read study.
 
-## Measurement rule
+## Evidence to publish
 
-The resume's 60% fewer block reads is an invented example, not a target to force.
-Accept the measured result and explain its workload. First support put/get/delete/
-scan; Raft, SQL, networking and async runtimes are outside this storage milestone.
-
-## Current increment
-
-Version history uses BTreeMap<Vec<u8>, Vec<Version>>. Keys are ordered for scans;
-versions retain earlier values for watermark reads. A visible tombstone stops the
-search, so an older value cannot reappear after deletion. Watermarks belong to one
-instance; history has no garbage collector yet. Nothing survives process exit.
+- Report mismatches by event ID on the fixture and seeded replay. Add a documented
+  public feed sample after the fixture passes. Record source, checksum and coverage.
+- At 100k and 1M generated events, report ingest events/s, restart time, peak RSS,
+  disk bytes and as-of query latency. Include hardware, compiler, seed, repetitions,
+  sync policy and raw results. Label synthetic results. Compare indexed reads
+  against a linear scan with identical visibility semantics.
+- Optional kdb+/q adapter: send bounded batches over IPC, retry across disconnects,
+  deduplicate by source identity and compare as-of joins and VWAP with the same
+  reference. Publish q results only after running q. Keep the Rust build standalone.
