@@ -1,24 +1,51 @@
-//! New logs only. The caller owns directory durability and restart policy.
+//! Single-writer log with a read-only view of acknowledged versions.
 use crate::wal::{self, Record};
+use crate::{replay_reader, MemTable, ReplayError};
+use fs2::FileExt;
 use std::{
     fs::File,
-    io::{self, Write},
+    io::{self, BufReader, Write},
     path::Path,
 };
 
 pub struct Journal {
     file: File,
-    sequence: u64,
+    table: MemTable,
     failed: bool,
 }
 
 impl Journal {
     pub fn create(path: impl AsRef<Path>) -> io::Result<Self> {
+        let file = File::create_new(path)?;
+        file.try_lock_exclusive()?;
         Ok(Self {
-            file: File::create_new(path)?,
-            sequence: 0,
+            file,
+            table: MemTable::default(),
             failed: false,
         })
+    }
+
+    /// Lock before reading so the validated prefix cannot change under us.
+    /// Any incomplete or invalid record leaves the original file untouched.
+    pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
+        let file = File::options().read(true).append(true).open(path)?;
+        file.try_lock_exclusive()?;
+        let table = replay_reader(BufReader::new(&file)).map_err(|error| match error {
+            ReplayError::Io(kind) => io::Error::from(kind),
+            other => io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("WAL replay failed: {other:?}"),
+            ),
+        })?;
+        Ok(Self {
+            file,
+            table,
+            failed: false,
+        })
+    }
+
+    pub fn table(&self) -> &MemTable {
+        &self.table
     }
 
     /// None deletes a key. An empty value is a put.
@@ -28,19 +55,25 @@ impl Journal {
             return Err(io::Error::other("recovery required after failed WAL write"));
         }
         let sequence = self
-            .sequence
+            .table
+            .snapshot()
             .checked_add(1)
             .ok_or_else(|| io::Error::other("sequence exhausted"))?;
-        let bytes = wal::encode(&Record {
+        let record = Record {
             sequence,
             key,
             value,
-        })
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid WAL record"))?;
+        };
+        let bytes = wal::encode(&record)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid WAL record"))?;
         self.failed = true;
         self.file.write_all(&bytes)?;
         self.file.sync_data()?;
-        self.sequence = sequence;
+        // Only publish after sync. The exclusive borrow keeps the checked
+        // sequence unchanged until this append.
+        self.table
+            .append(record.key, record.value)
+            .expect("sequence already checked");
         self.failed = false;
         Ok(sequence)
     }
@@ -49,7 +82,6 @@ impl Journal {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::BufReader;
 
     #[test]
     fn restart_preserves_history_and_rejected_inputs_leave_no_gap() {
@@ -77,11 +109,11 @@ mod tests {
     fn failed_write_blocks_later_appends() {
         let mut log = Journal {
             file: File::open("Cargo.toml").unwrap(),
-            sequence: 0,
+            table: MemTable::default(),
             failed: false,
         };
         assert!(log.append(vec![1], None).is_err());
-        assert_eq!(log.sequence, 0);
+        assert_eq!(log.table().snapshot(), 0);
         assert!(log.failed);
         assert_eq!(
             log.append(vec![2], None).unwrap_err().to_string(),

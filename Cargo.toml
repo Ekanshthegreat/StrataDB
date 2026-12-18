@@ -7,3 +7,4 @@ license = "MIT"
 description = "An experimental LSM storage engine, starting with versioned memtables"
 
 [dependencies]
+fs2 = "0.4.3"
