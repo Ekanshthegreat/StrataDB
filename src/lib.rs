@@ -76,6 +76,28 @@ impl MemTable {
             .and_then(|versions| Self::visible(versions, snapshot)))
     }
 
+    /// Greatest visible key in the inclusive range [start, through].
+    /// Seek from the upper bound without materializing earlier entries.
+    pub fn last_at(
+        &self,
+        start: &[u8],
+        through: &[u8],
+        snapshot: u64,
+    ) -> Result<Option<Entry<'_>>, Error> {
+        self.validate_snapshot(snapshot)?;
+        if start > through {
+            return Err(Error::InvalidRange);
+        }
+        use std::ops::Bound::Included;
+        Ok(self
+            .entries
+            .range::<[u8], _>((Included(start), Included(through)))
+            .rev()
+            .find_map(|(key, versions)| {
+                Self::visible(versions, snapshot).map(|value| (key.as_slice(), value))
+            }))
+    }
+
     /// Bytewise key order, including start and excluding end. Sequence zero
     /// represents the empty table. This materializes references, not value copies.
     pub fn scan_at(
