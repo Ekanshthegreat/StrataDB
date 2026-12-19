@@ -46,3 +46,20 @@ reads both snapshots and writes an empty value at 3.
 
 This exercises process exit. Power loss and directory entry durability are
 outside the test. Replay scans the entire file and retains every version.
+
+## Measuring inspection memory
+
+Build the release CLI and run this from the repository root on macOS.
+
+```sh
+cargo build --release --locked --bin strata
+log=$(mktemp)
+python3 scripts/inspect_fixture.py > "$log"
+/usr/bin/time -l target/release/strata "$log" inspect
+```
+
+The fixture writes 500,000 versions of one key with eight-byte values.
+Across three alternating runs per binary on one Mac, median peak RSS was
+27,869,184 bytes at c28986a and 1,622,016 bytes with streaming verification.
+Both binaries reported 500,000 records. Inspection still reads the entire
+file. Ordinary snapshot queries still build the in-memory history.
