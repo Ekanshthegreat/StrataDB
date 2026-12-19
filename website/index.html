@@ -23,7 +23,7 @@ button:hover{text-decoration:underline}
 .ticks span{width:33.913%}
 .ticks span:last-child{width:auto;margin-left:auto}
 [hidden]{display:none}section{display:grid;grid-template-columns:1fr 1fr;gap:24px;align-items:start}
-pre{margin:0;white-space:pre}
+pre{overflow-x:auto;margin:0;white-space:pre}
 mark{background:#ffe6a1;color:inherit}
 output{display:block;font-weight:bold;color:#173d75}
 aside p{font-size:16px}
@@ -37,7 +37,7 @@ footer{margin:32px 0;border-top:1px solid #aab4c3;padding:15px 0}
 <defs><path id="layer" d="M2 14 29 1 56 14 29 27Z" fill="white" stroke="currentColor" stroke-width="2"/></defs>
 <use href="#layer" y="21"/><use href="#layer" y="14"/><use href="#layer" y="7"/><use href="#layer"/>
 <path d="M9 14 29 5 49 14 29 23Z" fill="currentColor"/></svg>StrataDB</h1>
-<nav><a href="doc/stratadb/">Rust API</a><a href="https://github.com/Ekanshthegreat/StrataDB/blob/main/docs/WAL.md">Log format</a><a href="https://github.com/Ekanshthegreat/StrataDB">GitHub</a></nav>
+<nav><a href="#terminal">CLI</a><a href="doc/stratadb/">Rust API</a><a href="https://github.com/Ekanshthegreat/StrataDB/blob/main/docs/WAL.md">Log format</a><a href="https://github.com/Ekanshthegreat/StrataDB">GitHub</a></nav>
 </header>
 <main>
 <h2>Versioned storage in Rust</h2>
@@ -50,10 +50,20 @@ footer{margin:32px 0;border-top:1px solid #aab4c3;padding:15px 0}
 @DETAILS@
 <figcaption><i>Figure 1.</i> The complete log, in byte order. Offsets are decimal above and hexadecimal below. Highlighted bytes hold the key and value.</figcaption>
 </figure>
+<h2 id="terminal">Replay the figure from your terminal</h2>
+<p>From a <a href="https://github.com/Ekanshthegreat/StrataDB">source checkout</a>, install the CLI with Rust 1.82 or newer. Choose a fresh log file.</p>
+<pre tabindex="0">cargo install --path . --locked --bin strata
+strata demo.wal init
+strata demo.wal put price 42
+strata demo.wal put price 55
+strata demo.wal delete price</pre>
+<p>Choose a record above to change the snapshot queried below.</p>
+<div aria-live="polite">@QUERIES@</div>
+<p><code>strata demo.wal inspect</code> checks all three records. Both commands read the entire log. Only the point lookup keeps a matching value.</p>
 <h2>Recovery</h2>
 <p>What if the last byte never reaches disk? The last record is missing part of its checksum. Skipping that record would bring back a deleted key, so <code>replay</code> returns <code>ReplayError::Incomplete</code>.</p>
 <p>The <a href="https://github.com/Ekanshthegreat/StrataDB/blob/main/examples/walkthrough.rs">Rust example</a> generates this figure and checks the truncated log. Run it from the repository root with Rust 1.82 or later.</p>
-<pre>cargo run --offline --example walkthrough</pre>
+<pre>cargo run --locked --example walkthrough</pre>
 </main>
 <footer><a href="https://github.com/Ekanshthegreat/StrataDB/blob/main/src/lib.rs">Memtable source</a><a href="https://github.com/Ekanshthegreat/StrataDB/tree/main/tests">Tests</a><a href="https://github.com/Ekanshthegreat/StrataDB/blob/main/LICENSE">MIT license</a></footer>
 <script>
@@ -62,7 +72,9 @@ for (const button of buttons) button.onclick = () => {
   for (const item of buttons) {
     const active = item === button;
     item.setAttribute('aria-pressed', String(active));
-    document.getElementById(item.getAttribute('aria-controls')).hidden = !active;
+    const id = item.getAttribute('aria-controls');
+    document.getElementById(id).hidden = !active;
+    document.getElementById('query' + id.slice(1)).hidden = !active;
   }
 };
 </script>

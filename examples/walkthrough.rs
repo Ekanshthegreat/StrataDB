@@ -9,6 +9,7 @@ use stratadb::{
 fn main() {
     let mut log = Vec::new();
     let (mut buttons, mut ticks, mut details) = (String::new(), String::new(), String::new());
+    let mut queries = String::new();
     let mut ranges = Vec::new();
     for (i, value) in [Some(b"42"), Some(b"55"), None].into_iter().enumerate() {
         let sequence = i as u64 + 1;
@@ -38,6 +39,15 @@ fn main() {
         write!(buttons,r#"<button style="width:{width}%" aria-controls="r{sequence}" aria-pressed="{active}">{sequence}. {op}</button>"#).unwrap();
         write!(ticks, "<span>{}</span>", range.start).unwrap();
         let hidden = if active { "" } else { "hidden" };
+        let reply = result
+            .map(|_| format!("{value:?}"))
+            .unwrap_or_else(|| "absent".into());
+        write!(
+            queries,
+            r#"<pre id="query{sequence}" {hidden}>strata demo.wal get price --at {sequence}
+{reply}</pre>"#
+        )
+        .unwrap();
         write!(details, r#"<section id="r{sequence}" {hidden}><pre>"#).unwrap();
         for (row, chunk) in log[range.clone()].chunks(8).enumerate() {
             write!(details, "{:04x}   ", range.start + row * 8).unwrap();
@@ -69,5 +79,6 @@ fn main() {
             .replace("@BUTTONS@", &buttons)
             .replace("@TICKS@", &ticks)
             .replace("@DETAILS@", &details)
+            .replace("@QUERIES@", &queries)
     );
 }
