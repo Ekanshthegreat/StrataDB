@@ -15,16 +15,54 @@ pub struct Journal {
 }
 
 fn recover(file: &File) -> io::Result<MemTable> {
-    replay_reader(BufReader::new(file)).map_err(|error| match error {
+    replay_reader(BufReader::new(file)).map_err(replay_error)
+}
+
+fn replay_error(error: ReplayError) -> io::Error {
+    match error {
         ReplayError::Io(kind) => io::Error::from(kind),
         other => io::Error::new(
             io::ErrorKind::InvalidData,
             format!("WAL replay failed: {other:?}"),
         ),
-    })
+    }
 }
 
 impl Journal {
+    /// Verify every frame under a shared lock without building a memtable.
+    pub fn verify(path: impl AsRef<Path>) -> io::Result<u64> {
+        let file = File::open(path)?;
+        FileExt::try_lock_shared(&file)?;
+        crate::visit_records(BufReader::new(file), |_| Ok(())).map_err(replay_error)
+    }
+
+    /// Keep just the last matching value at or before the requested snapshot.
+    /// A damaged suffix still invalidates the read, even for an older snapshot.
+    pub fn lookup(
+        path: impl AsRef<Path>,
+        key: &[u8],
+        at: Option<u64>,
+    ) -> io::Result<Option<Vec<u8>>> {
+        let file = File::open(path)?;
+        FileExt::try_lock_shared(&file)?;
+        let mut value = None;
+        let limit = at.unwrap_or(u64::MAX);
+        let latest = crate::visit_records(BufReader::new(file), |record| {
+            if record.sequence <= limit && record.key == key {
+                value = record.value;
+            }
+            Ok(())
+        })
+        .map_err(replay_error)?;
+        if at.is_some_and(|requested| requested > latest) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("latest sequence is {latest}"),
+            ));
+        }
+        Ok(value)
+    }
+
     /// Read a consistent snapshot without requesting write access.
     /// Once replay finishes, the returned table no longer needs the file lock.
     pub fn read(path: impl AsRef<Path>) -> io::Result<MemTable> {

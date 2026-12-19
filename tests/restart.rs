@@ -75,6 +75,10 @@ fn damaged_logs_stay_byte_for_byte_intact() {
     let reject = |tail: &[u8]| {
         let bytes = [first.as_slice(), tail].concat();
         fs::write(&log.0, &bytes).unwrap();
+        assert_eq!(
+            Journal::verify(&log.0).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
         let error = Journal::open(&log.0).err().expect("accepted corrupt log");
         assert_eq!(
             error.kind(),

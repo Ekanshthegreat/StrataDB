@@ -222,12 +222,27 @@ pub fn replay(bytes: &[u8]) -> Result<MemTable, ReplayError> {
 }
 
 /// Accepts a buffered file or byte slice. Only complete record boundaries allow EOF.
-pub fn replay_reader(mut reader: impl std::io::BufRead) -> Result<MemTable, ReplayError> {
+pub fn replay_reader(reader: impl std::io::BufRead) -> Result<MemTable, ReplayError> {
     let mut table = MemTable::default();
+    visit_records(reader, |record| {
+        table
+            .append(record.key, record.value)
+            .map_err(|_| ReplayError::Sequence)?;
+        Ok(())
+    })?;
+    Ok(table)
+}
+
+// Recovery retains versions. Inspection only needs the last verified sequence.
+fn visit_records(
+    mut reader: impl std::io::BufRead,
+    mut visit: impl FnMut(wal::Record) -> Result<(), ReplayError>,
+) -> Result<u64, ReplayError> {
+    let mut sequence = 0_u64;
     let mut frame = Vec::new();
     loop {
         match reader.fill_buf() {
-            Ok([]) => return Ok(table),
+            Ok([]) => return Ok(sequence),
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(e) => return Err(ReplayError::Io(e.kind())),
             Ok(_) => {}
@@ -245,12 +260,11 @@ pub fn replay_reader(mut reader: impl std::io::BufRead) -> Result<MemTable, Repl
         else {
             return Err(ReplayError::Incomplete);
         };
-        if table.snapshot().checked_add(1) != Some(record.sequence) {
+        if sequence.checked_add(1) != Some(record.sequence) {
             return Err(ReplayError::Sequence);
         }
-        table
-            .append(record.key, record.value)
-            .map_err(|_| ReplayError::Sequence)?;
+        sequence = record.sequence;
+        visit(record)?;
     }
 }
 

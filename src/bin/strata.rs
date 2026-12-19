@@ -5,7 +5,7 @@ use std::{
     io::{self, Write},
     process::ExitCode,
 };
-use stratadb::{journal::Journal, MemTable};
+use stratadb::journal::Journal;
 
 const USAGE: &str = "Usage: strata FILE COMMAND
   init
@@ -17,16 +17,10 @@ const USAGE: &str = "Usage: strata FILE COMMAND
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-fn snapshot(table: &MemTable, flags: &[&str]) -> Result<u64> {
+fn snapshot(flags: &[&str]) -> Result<Option<u64>> {
     match flags {
-        [] => Ok(table.snapshot()),
-        ["--at", number] => {
-            let sequence = number.parse::<u64>()?;
-            if sequence > table.snapshot() {
-                return Err(format!("latest sequence is {}", table.snapshot()).into());
-            }
-            Ok(sequence)
-        }
+        [] => Ok(None),
+        ["--at", number] => Ok(Some(number.parse()?)),
         _ => Err(USAGE.into()),
     }
 }
@@ -53,23 +47,20 @@ fn run(args: &[&str], mut out: impl Write) -> Result<()> {
             writeln!(out, "sequence {seq}")?;
         }
         [path, "inspect"] => {
-            let table = Journal::read(path)?;
-            writeln!(out, "verified {} records", table.snapshot())?;
+            writeln!(out, "verified {} records", Journal::verify(path)?)?;
         }
         [path, "get", key, flags @ ..] => {
-            let table = Journal::read(path)?;
-            let at = snapshot(&table, flags)?;
-            match table
-                .get_at(key.as_bytes(), at)
-                .map_err(|_| "invalid snapshot")?
-            {
-                Some(value) => writeln!(out, "{}", quoted(value))?,
+            match Journal::lookup(path, key.as_bytes(), snapshot(flags)?)? {
+                Some(value) => writeln!(out, "{}", quoted(&value))?,
                 None => writeln!(out, "absent")?,
             }
         }
         [path, "scan", start, end, flags @ ..] => {
             let table = Journal::read(path)?;
-            let at = snapshot(&table, flags)?;
+            let at = snapshot(flags)?.unwrap_or_else(|| table.snapshot());
+            if at > table.snapshot() {
+                return Err(format!("latest sequence is {}", table.snapshot()).into());
+            }
             let rows = table
                 .scan_at(start.as_bytes(), end.as_bytes(), at)
                 .map_err(|_| "invalid scan range")?;
