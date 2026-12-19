@@ -70,6 +70,30 @@ fn lock_and_checksum_errors_do_not_change_the_log() {
     bytes.pop();
     fs::write(&log.0, &bytes).unwrap();
     log.check(&["inspect"], "error");
+    log.check(&["get", "A", "--at", "0"], "error");
     log.check(&["put", "A", "100"], "error");
     assert_eq!(fs::read(&log.0).unwrap(), bytes);
+}
+
+#[test]
+fn streaming_lookup_agrees_with_replay_at_every_revision() {
+    let _guard = PROCESS.lock().unwrap();
+    let log = Log::new("lookup");
+    let mut writer = Journal::open(&log.0).unwrap();
+    for (key, value) in [
+        (1, Some(vec![5])),
+        (2, Some(vec![6])),
+        (1, None),
+        (1, Some(vec![])),
+    ] {
+        writer.append(vec![key], value).unwrap();
+    }
+    drop(writer);
+    let table = Journal::read(&log.0).unwrap();
+    for at in 0..=table.snapshot() {
+        for key in [1, 2, 3] {
+            let actual = Journal::lookup(&log.0, &[key], Some(at)).unwrap();
+            assert_eq!(actual.as_deref(), table.get_at(&[key], at).unwrap());
+        }
+    }
 }

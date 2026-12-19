@@ -20,7 +20,7 @@ strata quotes.wal scan A B --at 2        # "AAPL" "246.10"
 strata quotes.wal inspect                # verified 3 records
 ```
 
-Each command replays the whole log. Reads use a shared lock. A busy writer
+Reads validate the whole log. `get` keeps only the last matching value while `scan` rebuilds the table. Reads use a shared lock. A busy writer
 or damaged record stops the command. Arguments are UTF-8, output escapes
 binary bytes, and scans exclude the upper bound. Use the Rust API for batches.
 
