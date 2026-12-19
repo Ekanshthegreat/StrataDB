@@ -53,8 +53,7 @@ fn run(args: &[&str], mut out: impl Write) -> Result<()> {
             writeln!(out, "sequence {seq}")?;
         }
         [path, "inspect"] => {
-            let table = Journal::read(path)?;
-            writeln!(out, "verified {} records", table.snapshot())?;
+            writeln!(out, "verified {} records", Journal::verify(path)?)?;
         }
         [path, "get", key, flags @ ..] => {
             let table = Journal::read(path)?;
