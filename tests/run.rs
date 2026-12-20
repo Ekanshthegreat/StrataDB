@@ -51,3 +51,25 @@ fn damaged_frames_and_missing_whole_records_fail_open() {
     assert!(Run::open(&path).is_err());
     fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn different_keys_cannot_claim_the_same_revision() {
+    use stratadb::wal::{encode, Record};
+    let path = std::env::temp_dir().join(format!("strata-duplicate-{}", std::process::id()));
+    let mut bytes = b"STR1".to_vec();
+    bytes.extend_from_slice(&2_u64.to_le_bytes());
+    for key in [1, 2] {
+        bytes.extend(
+            encode(&Record {
+                sequence: 1,
+                key: vec![key],
+                value: None,
+            })
+            .unwrap(),
+        );
+    }
+    fs::File::create_new(&path).unwrap();
+    fs::write(&path, bytes).unwrap();
+    assert!(matches!(Run::open(&path), Err(e) if e.kind() == ErrorKind::InvalidData));
+    fs::remove_file(path).unwrap();
+}

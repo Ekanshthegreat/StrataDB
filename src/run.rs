@@ -71,6 +71,17 @@ impl Run {
             return Err(invalid("unknown run format"));
         }
         let snapshot = u64::from_le_bytes(header[4..].try_into().unwrap());
+        // Bound the temporary sequence table by file size before trusting the count.
+        let payload = reader
+            .get_ref()
+            .metadata()?
+            .len()
+            .saturating_sub(header.len() as u64);
+        if snapshot > payload / (wal::HEADER as u64 + 4) {
+            return Err(invalid("record count exceeds run size"));
+        }
+        let mut seen =
+            vec![false; usize::try_from(snapshot).map_err(|_| invalid("run too large"))?];
         let mut index: BTreeMap<Vec<u8>, Vec<Location>> = BTreeMap::new();
         for _ in 0..snapshot {
             let offset = reader.stream_position()?;
@@ -80,6 +91,13 @@ impl Run {
             {
                 return Err(invalid("invalid run order or sequence"));
             }
+            // The codec rejects zero. A full history contains each revision once,
+            // even when neighboring frames belong to different keys.
+            let present = &mut seen[(record.sequence - 1) as usize];
+            if *present {
+                return Err(invalid("duplicate sequence"));
+            }
+            *present = true;
             let versions = index.entry(record.key).or_default();
             if versions
                 .last()
