@@ -21,12 +21,27 @@ fn reordered_history_matches_every_memtable_snapshot() {
     );
     let mut run = Run::open(&path).unwrap();
     for at in 0..=table.snapshot() {
+        let rows = run
+            .scan_at(&[1], &[6], at)
+            .unwrap()
+            .collect::<std::io::Result<Vec<_>>>()
+            .unwrap();
+        let expected = table.scan_at(&[1], &[6], at).unwrap();
+        assert_eq!(
+            rows.iter()
+                .map(|(k, v)| (*k, v.as_slice()))
+                .collect::<Vec<_>>(),
+            expected
+        );
         for key in 0..8 {
             let result = run.get_at(&[key], at).unwrap();
             assert_eq!(result.as_deref(), table.get_at(&[key], at).unwrap());
         }
     }
     assert!(run.get_at(&[1], 65).is_err());
+    assert!(run.scan_at(b"a", b"b", 65).is_err());
+    assert!(run.scan_at(b"b", b"a", 0).is_err());
+    assert_eq!(run.scan_at(b"a", b"a", 0).unwrap().count(), 0);
     drop(run);
     fs::remove_file(path).unwrap();
 }
@@ -71,5 +86,22 @@ fn different_keys_cannot_claim_the_same_revision() {
     fs::File::create_new(&path).unwrap();
     fs::write(&path, bytes).unwrap();
     assert!(matches!(Run::open(&path), Err(e) if e.kind() == ErrorKind::InvalidData));
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn scan_stops_after_a_read_error() {
+    let path = std::env::temp_dir().join(format!("strata-short-scan-{}", std::process::id()));
+    let mut table = MemTable::default();
+    table.put(vec![1], vec![10]).unwrap();
+    table.put(vec![2], vec![20]).unwrap();
+    Run::write(&path, &table).unwrap();
+    let mut run = Run::open(&path).unwrap();
+    fs::write(&path, []).unwrap();
+    let mut rows = run.scan_at(&[1], &[3], 2).unwrap();
+    assert!(rows.next().unwrap().is_err());
+    assert!(rows.next().is_none());
+    drop(rows);
+    drop(run);
     fs::remove_file(path).unwrap();
 }

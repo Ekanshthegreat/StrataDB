@@ -120,23 +120,76 @@ impl Run {
         })
     }
 
+    /// Stream visible rows in byte order over [start, end). Only the current
+    /// value is materialized. Stop at the first unreadable frame.
+    pub fn scan_at<'a>(
+        &'a mut self,
+        start: &[u8],
+        end: &[u8],
+        at: u64,
+    ) -> io::Result<impl Iterator<Item = io::Result<(&'a [u8], Vec<u8>)>> + 'a> {
+        use std::ops::Bound::{Excluded, Included};
+        self.validate_snapshot(at)?;
+        if start > end {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "reversed range",
+            ));
+        }
+        let mut keys = self
+            .index
+            .range::<[u8], _>((Included(start), Excluded(end)));
+        let reader = &mut self.reader;
+        let mut failed = false;
+        Ok(std::iter::from_fn(move || {
+            if failed {
+                return None;
+            }
+            for (key, versions) in keys.by_ref() {
+                match Self::read_visible(reader, key, versions, at) {
+                    Ok(Some(value)) => return Some(Ok((key.as_slice(), value))),
+                    Ok(None) => continue,
+                    Err(err) => {
+                        failed = true;
+                        return Some(Err(err));
+                    }
+                }
+            }
+            None
+        }))
+    }
+
     /// Binary search the version index and read at most one value frame.
     pub fn get_at(&mut self, key: &[u8], at: u64) -> io::Result<Option<Vec<u8>>> {
+        self.validate_snapshot(at)?;
+        let Some(versions) = self.index.get(key) else {
+            return Ok(None);
+        };
+        Self::read_visible(&mut self.reader, key, versions, at)
+    }
+
+    fn validate_snapshot(&self, at: u64) -> io::Result<()> {
         if at > self.snapshot {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "future snapshot",
             ));
         }
-        let Some(versions) = self.index.get(key) else {
-            return Ok(None);
-        };
+        Ok(())
+    }
+
+    fn read_visible(
+        reader: &mut BufReader<File>,
+        key: &[u8],
+        versions: &[Location],
+        at: u64,
+    ) -> io::Result<Option<Vec<u8>>> {
         let end = versions.partition_point(|v| v.sequence <= at);
         let Some(location) = versions[..end].last() else {
             return Ok(None);
         };
-        self.reader.seek(SeekFrom::Start(location.offset))?;
-        let record = read_record(&mut self.reader)?;
+        reader.seek(SeekFrom::Start(location.offset))?;
+        let record = read_record(reader)?;
         if record.key != key || record.sequence != location.sequence {
             return Err(invalid("run changed after open"));
         }
