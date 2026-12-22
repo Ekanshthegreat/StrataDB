@@ -17,6 +17,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install --only-binary=:all: duckdb==1.4.4
+      - run: "python -m pip install --only-binary=:all: duckdb==1.4.4"
       - name: Check trade-time bids against Parquet with DuckDB
         run: python examples/quotes/check.py
