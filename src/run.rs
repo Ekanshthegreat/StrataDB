@@ -43,7 +43,41 @@ impl Run {
     /// Write a complete history to a fresh path. On error discard this file.
     /// Publishing the run and retiring the WAL are separate operations.
     pub fn write(path: impl AsRef<Path>, table: &MemTable) -> io::Result<()> {
-        let mut out = BufWriter::new(File::create_new(path)?);
+        Self::write_file(File::create_new(path)?, table)
+    }
+
+    /// Replace current.run in an existing, single-writer directory on Unix.
+    /// A reader that already opened the previous generation keeps its file.
+    /// A directory sync error after rename means publication is uncertain.
+    /// This standalone checkpoint never retires or truncates the journal.
+    #[cfg(unix)]
+    pub fn publish(directory: impl AsRef<Path>, table: &MemTable) -> io::Result<()> {
+        use std::fs;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+
+        let directory = directory.as_ref();
+        let parent = File::open(directory)?;
+        let (path, file) = loop {
+            let id = NEXT.fetch_add(1, Ordering::Relaxed);
+            let path = directory.join(format!(".run-{}-{id}.tmp", std::process::id()));
+            match File::create_new(&path) {
+                Ok(file) => break (path, file),
+                Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(err) => return Err(err),
+            }
+        };
+        let publish = Self::write_file(file, table)
+            .and_then(|()| fs::rename(&path, directory.join("current.run")));
+        if let Err(err) = publish {
+            let _ = fs::remove_file(path);
+            return Err(err);
+        }
+        parent.sync_all()
+    }
+
+    fn write_file(file: File, table: &MemTable) -> io::Result<()> {
+        let mut out = BufWriter::new(file);
         out.write_all(MAGIC)?;
         out.write_all(&table.snapshot().to_le_bytes())?;
         for (key, versions) in &table.entries {

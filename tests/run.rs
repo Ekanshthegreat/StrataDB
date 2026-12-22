@@ -105,3 +105,48 @@ fn scan_stops_after_a_read_error() {
     drop(run);
     fs::remove_file(path).unwrap();
 }
+
+#[cfg(unix)]
+#[test]
+fn publishing_replaces_the_file_without_invalidating_open_readers() {
+    let dir = std::env::temp_dir().join(format!("strata-publish-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let current = dir.join("current.run");
+    let mut table = MemTable::default();
+    table.put(b"bid".to_vec(), vec![42]).unwrap();
+    Run::publish(&dir, &table).unwrap();
+    let mut old = Run::open(&current).unwrap();
+
+    // A leftover staging file is never a candidate for reads.
+    fs::write(dir.join(".run-0-0.tmp"), [0]).unwrap();
+    table.delete(b"bid".to_vec()).unwrap();
+    Run::publish(&dir, &table).unwrap();
+    let mut new = Run::open(&current).unwrap();
+    assert_eq!(old.get_at(b"bid", 1).unwrap(), Some(vec![42]));
+    assert!(old.get_at(b"bid", 2).is_err());
+    assert_eq!(new.get_at(b"bid", 1).unwrap(), Some(vec![42]));
+    assert_eq!(new.get_at(b"bid", 2).unwrap(), None);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn failed_checkpoint_preserves_previous_generation_and_removes_staging_file() {
+    let dir = std::env::temp_dir().join(format!("strata-failed-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let mut table = MemTable::default();
+    table.put(vec![1], vec![42]).unwrap();
+    Run::publish(&dir, &table).unwrap();
+    table
+        .put(vec![2], vec![0; stratadb::wal::MAX_VALUE_BYTES + 1])
+        .unwrap();
+    assert_eq!(
+        Run::publish(&dir, &table).unwrap_err().kind(),
+        ErrorKind::InvalidInput
+    );
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+    let mut run = Run::open(dir.join("current.run")).unwrap();
+    assert_eq!(run.get_at(&[1], 1).unwrap(), Some(vec![42]));
+    assert!(run.get_at(&[2], 2).is_err());
+    fs::remove_dir_all(dir).unwrap();
+}
