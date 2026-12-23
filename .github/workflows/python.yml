@@ -12,5 +12,5 @@ jobs:
         with:
           python-version: '3.12'
       - run: cargo build --locked --bin strata
-      - run: python -m pip install ./bindings/python
+      - run: python -m pip install './bindings/python[arrow]'
       - run: python bindings/python/test_history.py

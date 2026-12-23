@@ -21,3 +21,21 @@ memory. Reopen to see new writes. Missing and deleted keys return `None`.
 Empty values return `b""`. A future snapshot rejects the whole batch.
 The extension releases the GIL during replay and batch lookup. Returning
 bytes to Python still requires copies.
+
+### Export a historical range
+
+Install with `python -m pip install './bindings/python[arrow]'` for PyArrow.
+The end key is exclusive. Deleted keys are omitted.
+
+```python
+import pyarrow as pa
+import pyarrow.parquet as pq
+from stratadb import History
+
+history = History("quotes.wal")
+batch = history.scan_arrow(b"A", b"B", at=2)
+pq.write_table(pa.Table.from_batches([batch]), "snapshot.parquet")
+```
+
+The scan materializes the range and copies keys and values into binary
+columns. Keep ranges small enough to fit in memory.
