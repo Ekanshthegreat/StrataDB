@@ -2,6 +2,7 @@
 //!
 //! Ordered versions and single-writer log recovery.
 pub mod journal;
+pub mod run;
 pub mod wal;
 
 use std::collections::BTreeMap;

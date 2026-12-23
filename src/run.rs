@@ -1,0 +1,232 @@
+//! Immutable sorted runs. The header counts versions, including tombstones.
+//! Frames reuse the WAL codec but are ordered by key, then sequence.
+//! Opening verifies every frame and indexes offsets. Values stay on disk.
+use crate::{wal, MemTable};
+use std::{
+    collections::BTreeMap,
+    fs::File,
+    io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write},
+    path::Path,
+};
+
+const MAGIC: &[u8; 4] = b"STR1";
+
+struct Location {
+    sequence: u64,
+    offset: u64,
+}
+
+pub struct Run {
+    reader: BufReader<File>,
+    index: BTreeMap<Vec<u8>, Vec<Location>>,
+    snapshot: u64,
+}
+
+fn invalid(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+fn read_record(reader: &mut impl Read) -> io::Result<wal::Record> {
+    let mut header = [0; wal::HEADER];
+    reader.read_exact(&mut header)?;
+    let size = wal::frame_len(&header).map_err(|_| invalid("bad run header"))?;
+    let mut frame = vec![0; size];
+    frame[..wal::HEADER].copy_from_slice(&header);
+    reader.read_exact(&mut frame[wal::HEADER..])?;
+    match wal::decode(&frame) {
+        Ok(wal::Decoded::Complete { record, .. }) => Ok(record),
+        _ => Err(invalid("bad run record")),
+    }
+}
+
+impl Run {
+    /// Write a complete history to a fresh path. On error discard this file.
+    /// Publishing the run and retiring the WAL are separate operations.
+    pub fn write(path: impl AsRef<Path>, table: &MemTable) -> io::Result<()> {
+        Self::write_file(File::create_new(path)?, table)
+    }
+
+    /// Replace current.run in an existing, single-writer directory on Unix.
+    /// A reader that already opened the previous generation keeps its file.
+    /// A directory sync error after rename means publication is uncertain.
+    /// This standalone checkpoint never retires or truncates the journal.
+    #[cfg(unix)]
+    pub fn publish(directory: impl AsRef<Path>, table: &MemTable) -> io::Result<()> {
+        use std::fs;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+
+        let directory = directory.as_ref();
+        let parent = File::open(directory)?;
+        let (path, file) = loop {
+            let id = NEXT.fetch_add(1, Ordering::Relaxed);
+            let path = directory.join(format!(".run-{}-{id}.tmp", std::process::id()));
+            match File::create_new(&path) {
+                Ok(file) => break (path, file),
+                Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(err) => return Err(err),
+            }
+        };
+        let publish = Self::write_file(file, table)
+            .and_then(|()| fs::rename(&path, directory.join("current.run")));
+        if let Err(err) = publish {
+            let _ = fs::remove_file(path);
+            return Err(err);
+        }
+        parent.sync_all()
+    }
+
+    fn write_file(file: File, table: &MemTable) -> io::Result<()> {
+        let mut out = BufWriter::new(file);
+        out.write_all(MAGIC)?;
+        out.write_all(&table.snapshot().to_le_bytes())?;
+        for (key, versions) in &table.entries {
+            for version in versions {
+                let record = wal::Record {
+                    key: key.clone(),
+                    value: version.value.clone(),
+                    sequence: version.sequence,
+                };
+                let bytes = wal::encode(&record).map_err(|_| {
+                    io::Error::new(io::ErrorKind::InvalidInput, "record exceeds run limits")
+                })?;
+                out.write_all(&bytes)?;
+            }
+        }
+        out.flush()?;
+        out.get_ref().sync_all()
+    }
+
+    pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
+        let mut reader = BufReader::new(File::open(path)?);
+        let mut header = [0; 12];
+        reader.read_exact(&mut header)?;
+        if &header[..4] != MAGIC {
+            return Err(invalid("unknown run format"));
+        }
+        let snapshot = u64::from_le_bytes(header[4..].try_into().unwrap());
+        // Bound the temporary sequence table by file size before trusting the count.
+        let payload = reader
+            .get_ref()
+            .metadata()?
+            .len()
+            .saturating_sub(header.len() as u64);
+        if snapshot > payload / (wal::HEADER as u64 + 4) {
+            return Err(invalid("record count exceeds run size"));
+        }
+        let mut seen =
+            vec![false; usize::try_from(snapshot).map_err(|_| invalid("run too large"))?];
+        let mut index: BTreeMap<Vec<u8>, Vec<Location>> = BTreeMap::new();
+        for _ in 0..snapshot {
+            let offset = reader.stream_position()?;
+            let record = read_record(&mut reader)?;
+            if record.sequence > snapshot
+                || index.last_key_value().is_some_and(|(k, _)| k > &record.key)
+            {
+                return Err(invalid("invalid run order or sequence"));
+            }
+            // The codec rejects zero. A full history contains each revision once,
+            // even when neighboring frames belong to different keys.
+            let present = &mut seen[(record.sequence - 1) as usize];
+            if *present {
+                return Err(invalid("duplicate sequence"));
+            }
+            *present = true;
+            let versions = index.entry(record.key).or_default();
+            if versions
+                .last()
+                .is_some_and(|v| v.sequence >= record.sequence)
+            {
+                return Err(invalid("versions out of order"));
+            }
+            versions.push(Location {
+                sequence: record.sequence,
+                offset,
+            });
+        }
+        if reader.read(&mut [0])? != 0 {
+            return Err(invalid("trailing run data"));
+        }
+        Ok(Self {
+            reader,
+            index,
+            snapshot,
+        })
+    }
+
+    /// Stream visible rows in byte order over [start, end). Only the current
+    /// value is materialized. Stop at the first unreadable frame.
+    pub fn scan_at<'a>(
+        &'a mut self,
+        start: &[u8],
+        end: &[u8],
+        at: u64,
+    ) -> io::Result<impl Iterator<Item = io::Result<(&'a [u8], Vec<u8>)>> + 'a> {
+        use std::ops::Bound::{Excluded, Included};
+        self.validate_snapshot(at)?;
+        if start > end {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "reversed range",
+            ));
+        }
+        let mut keys = self
+            .index
+            .range::<[u8], _>((Included(start), Excluded(end)));
+        let reader = &mut self.reader;
+        let mut failed = false;
+        Ok(std::iter::from_fn(move || {
+            if failed {
+                return None;
+            }
+            for (key, versions) in keys.by_ref() {
+                match Self::read_visible(reader, key, versions, at) {
+                    Ok(Some(value)) => return Some(Ok((key.as_slice(), value))),
+                    Ok(None) => continue,
+                    Err(err) => {
+                        failed = true;
+                        return Some(Err(err));
+                    }
+                }
+            }
+            None
+        }))
+    }
+
+    /// Binary search the version index and read at most one value frame.
+    pub fn get_at(&mut self, key: &[u8], at: u64) -> io::Result<Option<Vec<u8>>> {
+        self.validate_snapshot(at)?;
+        let Some(versions) = self.index.get(key) else {
+            return Ok(None);
+        };
+        Self::read_visible(&mut self.reader, key, versions, at)
+    }
+
+    fn validate_snapshot(&self, at: u64) -> io::Result<()> {
+        if at > self.snapshot {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "future snapshot",
+            ));
+        }
+        Ok(())
+    }
+
+    fn read_visible(
+        reader: &mut BufReader<File>,
+        key: &[u8],
+        versions: &[Location],
+        at: u64,
+    ) -> io::Result<Option<Vec<u8>>> {
+        let end = versions.partition_point(|v| v.sequence <= at);
+        let Some(location) = versions[..end].last() else {
+            return Ok(None);
+        };
+        reader.seek(SeekFrom::Start(location.offset))?;
+        let record = read_record(reader)?;
+        if record.key != key || record.sequence != location.sequence {
+            return Err(invalid("run changed after open"));
+        }
+        Ok(record.value)
+    }
+}
