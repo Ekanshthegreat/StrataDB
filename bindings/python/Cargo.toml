@@ -1,0 +1,13 @@
+[package]
+name = "stratadb-python"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "stratadb"
+crate-type = ["cdylib"]
+
+[dependencies]
+engine = { package = "stratadb", path = "../.." }
+pyo3 = { version = "0.27.2", features = ["extension-module", "abi3-py310"] }
