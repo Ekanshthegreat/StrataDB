@@ -14,3 +14,9 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --offline --all-targets -- -D warnings
       - run: cargo test --offline --all-targets
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: "python -m pip install --only-binary=:all: duckdb==1.4.4"
+      - name: Check trade-time bids against Parquet with DuckDB
+        run: python examples/quotes/check.py

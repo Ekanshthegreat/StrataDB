@@ -4,6 +4,8 @@ A Rust storage engine for reading earlier versions of a key. A single writer syn
 
 [Interactive example](https://ekanshthegreat.github.io/StrataDB/) · [Memtable](src/lib.rs) · [WAL format](docs/WAL.md) · [Roadmap](docs/engineering/ROADMAP.md) · [CI](https://github.com/Ekanshthegreat/StrataDB/actions/workflows/check.yml)
 
+[Trade replay example](examples/quotes/README.md) · Check historical bids against DuckDB and Parquet after late quotes, corrections and withdrawals.
+
 ## Replay a price change
 
 From this checkout, install the local CLI and choose a new file.
