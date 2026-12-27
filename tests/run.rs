@@ -150,3 +150,21 @@ fn failed_checkpoint_preserves_previous_generation_and_removes_staging_file() {
     assert!(run.get_at(&[2], 2).is_err());
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn reopened_run_uses_its_own_snapshot_for_latest_reads() {
+    let path = std::env::temp_dir().join(format!("strata-latest-{}", std::process::id()));
+    let mut table = MemTable::default();
+    table.put(vec![1], vec![10]).unwrap();
+    table.put(vec![2], vec![]).unwrap();
+    table.delete(vec![1]).unwrap();
+    Run::write(&path, &table).unwrap();
+    table.put(vec![1], vec![20]).unwrap();
+
+    let mut run = Run::open(&path).unwrap();
+    assert_eq!(run.snapshot(), 3);
+    assert_eq!(run.get(&[1]).unwrap(), None);
+    assert_eq!(run.get(&[2]).unwrap(), Some(vec![]));
+    assert_eq!(run.get_at(&[1], 1).unwrap(), Some(vec![10]));
+    fs::remove_file(path).unwrap();
+}

@@ -193,6 +193,16 @@ impl Run {
         }))
     }
 
+    /// Highest sequence stored in this run, or zero for an empty run.
+    pub fn snapshot(&self) -> u64 {
+        self.snapshot
+    }
+
+    /// Read the latest version without requiring the original WAL.
+    pub fn get(&mut self, key: &[u8]) -> io::Result<Option<Vec<u8>>> {
+        self.get_at(key, self.snapshot())
+    }
+
     /// Binary search the version index and read at most one value frame.
     pub fn get_at(&mut self, key: &[u8], at: u64) -> io::Result<Option<Vec<u8>>> {
         self.validate_snapshot(at)?;
