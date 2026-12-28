@@ -168,3 +168,39 @@ fn reopened_run_uses_its_own_snapshot_for_latest_reads() {
     assert_eq!(run.get_at(&[1], 1).unwrap(), Some(vec![10]));
     fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn prefix_scans_handle_carry_and_historical_deletes() {
+    let path = std::env::temp_dir().join(format!("strata-prefix-{}", std::process::id()));
+    let mut table = MemTable::default();
+    let keys = [
+        vec![1],
+        vec![1, 255],
+        vec![1, 255, 0],
+        vec![2],
+        vec![255, 255],
+    ];
+    for key in &keys {
+        table.put(key.clone(), key.clone()).unwrap();
+    }
+    table.delete(vec![1, 255]).unwrap();
+    Run::write(&path, &table).unwrap();
+    let mut run = Run::open(&path).unwrap();
+    for at in 0..=table.snapshot() {
+        for prefix in [&[][..], &[1], &[1, 255], &[3], &[255], &[255, 255]] {
+            let actual = run
+                .scan_prefix_at(prefix, at)
+                .unwrap()
+                .map(|row| row.unwrap().1)
+                .collect::<Vec<_>>();
+            let expected = keys
+                .iter()
+                .filter(|key| key.starts_with(prefix))
+                .filter_map(|key| table.get_at(key, at).unwrap().map(<[u8]>::to_vec))
+                .collect::<Vec<_>>();
+            assert_eq!(actual, expected);
+        }
+    }
+    assert!(run.scan_prefix_at(&[], table.snapshot() + 1).is_err());
+    fs::remove_file(path).unwrap();
+}

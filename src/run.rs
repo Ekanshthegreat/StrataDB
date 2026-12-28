@@ -162,7 +162,7 @@ impl Run {
         end: &[u8],
         at: u64,
     ) -> io::Result<impl Iterator<Item = io::Result<(&'a [u8], Vec<u8>)>> + 'a> {
-        use std::ops::Bound::{Excluded, Included};
+        use std::ops::Bound::Excluded;
         self.validate_snapshot(at)?;
         if start > end {
             return Err(io::Error::new(
@@ -170,12 +170,43 @@ impl Run {
                 "reversed range",
             ));
         }
-        let mut keys = self
-            .index
-            .range::<[u8], _>((Included(start), Excluded(end)));
+        Ok(self.visible_range(start, Excluded(end), at))
+    }
+
+    /// Stream a byte prefix at a historical snapshot. An empty prefix scans all keys.
+    pub fn scan_prefix_at<'a>(
+        &'a mut self,
+        prefix: &[u8],
+        at: u64,
+    ) -> io::Result<impl Iterator<Item = io::Result<(&'a [u8], Vec<u8>)>> + 'a> {
+        use std::ops::Bound::{Excluded, Unbounded};
+        self.validate_snapshot(at)?;
+        // Carry past trailing 0xff bytes. All-0xff prefixes have no upper bound.
+        let mut end = prefix.to_vec();
+        while end.last() == Some(&u8::MAX) {
+            end.pop();
+        }
+        let upper = match end.last_mut() {
+            Some(byte) => {
+                *byte += 1;
+                Excluded(end.as_slice())
+            }
+            None => Unbounded,
+        };
+        Ok(self.visible_range(prefix, upper, at))
+    }
+
+    fn visible_range<'a>(
+        &'a mut self,
+        start: &[u8],
+        end: std::ops::Bound<&[u8]>,
+        at: u64,
+    ) -> impl Iterator<Item = io::Result<(&'a [u8], Vec<u8>)>> + 'a {
+        use std::ops::Bound::Included;
+        let mut keys = self.index.range::<[u8], _>((Included(start), end));
         let reader = &mut self.reader;
         let mut failed = false;
-        Ok(std::iter::from_fn(move || {
+        std::iter::from_fn(move || {
             if failed {
                 return None;
             }
@@ -190,7 +221,7 @@ impl Run {
                 }
             }
             None
-        }))
+        })
     }
 
     /// Highest sequence stored in this run, or zero for an empty run.
