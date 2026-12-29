@@ -204,3 +204,30 @@ fn prefix_scans_handle_carry_and_historical_deletes() {
     assert!(run.scan_prefix_at(&[], table.snapshot() + 1).is_err());
     fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn last_visible_key_matches_memory_across_deletes_and_reinserts() {
+    let path = std::env::temp_dir().join(format!("strata-last-{}", std::process::id()));
+    let mut table = MemTable::default();
+    table.put(vec![1], vec![10]).unwrap();
+    table.put(vec![3], vec![30]).unwrap();
+    table.delete(vec![3]).unwrap();
+    table.put(vec![4], vec![40]).unwrap();
+    table.put(vec![3], vec![]).unwrap();
+    Run::write(&path, &table).unwrap();
+    let mut run = Run::open(&path).unwrap();
+    for at in 0..=table.snapshot() {
+        for start in 0..=5 {
+            for end in start..=5 {
+                let result = run.last_at(&[start], &[end], at).unwrap();
+                assert_eq!(
+                    result.as_ref().map(|(k, v)| (*k, v.as_slice())),
+                    table.last_at(&[start], &[end], at).unwrap()
+                );
+            }
+        }
+    }
+    assert!(run.last_at(&[2], &[1], 0).is_err());
+    assert!(run.last_at(&[], &[4], table.snapshot() + 1).is_err());
+    fs::remove_file(path).unwrap();
+}

@@ -224,6 +224,33 @@ impl Run {
         })
     }
 
+    /// Last visible key in [start, through] at the requested snapshot.
+    /// Seek from the upper bound so an as-of lookup skips older values.
+    pub fn last_at(
+        &mut self,
+        start: &[u8],
+        through: &[u8],
+        at: u64,
+    ) -> io::Result<Option<(&[u8], Vec<u8>)>> {
+        use std::ops::Bound::Included;
+        self.validate_snapshot(at)?;
+        if start > through {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "reversed range",
+            ));
+        }
+        let keys = self
+            .index
+            .range::<[u8], _>((Included(start), Included(through)));
+        for (key, versions) in keys.rev() {
+            if let Some(value) = Self::read_visible(&mut self.reader, key, versions, at)? {
+                return Ok(Some((key.as_slice(), value)));
+            }
+        }
+        Ok(None)
+    }
+
     /// Highest sequence stored in this run, or zero for an empty run.
     pub fn snapshot(&self) -> u64 {
         self.snapshot
