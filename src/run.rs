@@ -173,6 +173,28 @@ impl Run {
         Ok(self.visible_range(start, Excluded(end), at))
     }
 
+    /// Scan [start, end) from the greatest key down. Taking the first N rows
+    /// reads only the suffix needed, even when the range spans the whole run.
+    pub fn scan_rev_at<'a>(
+        &'a mut self,
+        start: &[u8],
+        end: &[u8],
+        at: u64,
+    ) -> io::Result<impl Iterator<Item = io::Result<(&'a [u8], Vec<u8>)>> + 'a> {
+        use std::ops::Bound::{Excluded, Included};
+        self.validate_snapshot(at)?;
+        if start > end {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "reversed range",
+            ));
+        }
+        let keys = self
+            .index
+            .range::<[u8], _>((Included(start), Excluded(end)));
+        Ok(Self::visible_rows(&mut self.reader, keys.rev(), at))
+    }
+
     /// Stream a byte prefix at a historical snapshot. An empty prefix scans all keys.
     pub fn scan_prefix_at<'a>(
         &'a mut self,
@@ -203,8 +225,15 @@ impl Run {
         at: u64,
     ) -> impl Iterator<Item = io::Result<(&'a [u8], Vec<u8>)>> + 'a {
         use std::ops::Bound::Included;
-        let mut keys = self.index.range::<[u8], _>((Included(start), end));
-        let reader = &mut self.reader;
+        let keys = self.index.range::<[u8], _>((Included(start), end));
+        Self::visible_rows(&mut self.reader, keys, at)
+    }
+
+    fn visible_rows<'a>(
+        reader: &'a mut BufReader<File>,
+        mut keys: impl Iterator<Item = (&'a Vec<u8>, &'a Vec<Location>)> + 'a,
+        at: u64,
+    ) -> impl Iterator<Item = io::Result<(&'a [u8], Vec<u8>)>> + 'a {
         let mut failed = false;
         std::iter::from_fn(move || {
             if failed {
@@ -243,12 +272,9 @@ impl Run {
         let keys = self
             .index
             .range::<[u8], _>((Included(start), Included(through)));
-        for (key, versions) in keys.rev() {
-            if let Some(value) = Self::read_visible(&mut self.reader, key, versions, at)? {
-                return Ok(Some((key.as_slice(), value)));
-            }
-        }
-        Ok(None)
+        Self::visible_rows(&mut self.reader, keys.rev(), at)
+            .next()
+            .transpose()
     }
 
     /// Highest sequence stored in this run, or zero for an empty run.

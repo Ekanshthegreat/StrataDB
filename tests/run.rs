@@ -33,6 +33,18 @@ fn reordered_history_matches_every_memtable_snapshot() {
                 .collect::<Vec<_>>(),
             expected
         );
+        let tail = run
+            .scan_rev_at(&[1], &[6], at)
+            .unwrap()
+            .take(3)
+            .collect::<std::io::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(
+            tail.iter()
+                .map(|(k, v)| (*k, v.as_slice()))
+                .collect::<Vec<_>>(),
+            expected.into_iter().rev().take(3).collect::<Vec<_>>()
+        );
         for key in 0..8 {
             let result = run.get_at(&[key], at).unwrap();
             assert_eq!(result.as_deref(), table.get_at(&[key], at).unwrap());
