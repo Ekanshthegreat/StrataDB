@@ -201,8 +201,27 @@ impl Run {
         prefix: &[u8],
         at: u64,
     ) -> io::Result<impl Iterator<Item = io::Result<(&'a [u8], Vec<u8>)>> + 'a> {
-        use std::ops::Bound::{Excluded, Unbounded};
         self.validate_snapshot(at)?;
+        let keys = Self::prefix_keys(&self.index, prefix);
+        Ok(Self::visible_rows(&mut self.reader, keys, at))
+    }
+
+    /// Read the largest visible keys for a prefix first, without buffering values.
+    pub fn scan_prefix_rev_at<'a>(
+        &'a mut self,
+        prefix: &[u8],
+        at: u64,
+    ) -> io::Result<impl Iterator<Item = io::Result<(&'a [u8], Vec<u8>)>> + 'a> {
+        self.validate_snapshot(at)?;
+        let keys = Self::prefix_keys(&self.index, prefix);
+        Ok(Self::visible_rows(&mut self.reader, keys.rev(), at))
+    }
+
+    fn prefix_keys<'a>(
+        index: &'a BTreeMap<Vec<u8>, Vec<Location>>,
+        prefix: &[u8],
+    ) -> std::collections::btree_map::Range<'a, Vec<u8>, Vec<Location>> {
+        use std::ops::Bound::{Excluded, Included, Unbounded};
         // Carry past trailing 0xff bytes. All-0xff prefixes have no upper bound.
         let mut end = prefix.to_vec();
         while end.last() == Some(&u8::MAX) {
@@ -215,7 +234,7 @@ impl Run {
             }
             None => Unbounded,
         };
-        Ok(self.visible_range(prefix, upper, at))
+        index.range::<[u8], _>((Included(prefix), upper))
     }
 
     fn visible_range<'a>(

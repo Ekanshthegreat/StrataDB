@@ -210,9 +210,16 @@ fn prefix_scans_handle_carry_and_historical_deletes() {
                 .filter(|key| key.starts_with(prefix))
                 .filter_map(|key| table.get_at(key, at).unwrap().map(<[u8]>::to_vec))
                 .collect::<Vec<_>>();
+            let reverse = run
+                .scan_prefix_rev_at(prefix, at)
+                .unwrap()
+                .map(|row| row.unwrap().1)
+                .collect::<Vec<_>>();
+            assert!(reverse.iter().eq(expected.iter().rev()));
             assert_eq!(actual, expected);
         }
     }
+    assert!(run.scan_prefix_rev_at(&[], table.snapshot() + 1).is_err());
     assert!(run.scan_prefix_at(&[], table.snapshot() + 1).is_err());
     fs::remove_file(path).unwrap();
 }
