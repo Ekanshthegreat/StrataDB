@@ -121,3 +121,51 @@ fn compaction_preserves_history_and_does_not_replace_a_good_run_on_failure() {
     assert_eq!(fs::read(&published).unwrap(), bytes);
     assert_eq!(fs::read_dir(&f.0).unwrap().count(), 5);
 }
+
+#[cfg(unix)]
+#[test]
+fn compacted_base_accepts_new_deltas_while_old_readers_keep_their_view() {
+    let f = Fixture::new("restart");
+    let [base, delta, next] = f.files();
+    let mut table = MemTable::default();
+    table.put(b"a".to_vec(), vec![]).unwrap();
+    table.put(b"z".to_vec(), vec![1]).unwrap();
+    Run::write(&base, &table).unwrap();
+    table.delete(b"z".to_vec()).unwrap();
+    table.put(b"m".to_vec(), vec![2]).unwrap();
+    Run::write_delta(&delta, &table, 2).unwrap();
+    RunSet::open([base, delta]).unwrap().compact(&f.0).unwrap();
+
+    let current = f.0.join("current.run");
+    let mut old = Run::open(&current).unwrap();
+    table.put(b"z".to_vec(), vec![3]).unwrap();
+    table.delete(b"m".to_vec()).unwrap();
+    Run::write_delta(&next, &table, old.snapshot()).unwrap();
+    let mut new = RunSet::open([&current, &next]).unwrap();
+    new.compact(&f.0).unwrap();
+    let mut reopened = Run::open(&current).unwrap();
+    assert_eq!(old.snapshot(), 4);
+    assert_eq!(old.get(b"z").unwrap(), None);
+    assert_eq!(reopened.get(b"z").unwrap(), Some(vec![3]));
+    for at in 0..=6 {
+        let expected = table.scan_at(b"", b"zz", at).unwrap();
+        for rows in [
+            new.scan_at(b"", b"zz", at)
+                .unwrap()
+                .collect::<std::io::Result<Vec<_>>>()
+                .unwrap(),
+            reopened
+                .scan_at(b"", b"zz", at)
+                .unwrap()
+                .collect::<std::io::Result<Vec<_>>>()
+                .unwrap(),
+        ] {
+            assert_eq!(
+                rows.iter()
+                    .map(|(k, v)| (*k, v.as_slice()))
+                    .collect::<Vec<_>>(),
+                expected
+            );
+        }
+    }
+}
