@@ -35,3 +35,15 @@ The check writes a separate Parquet copy of the input, then compares the
 small session and a seeded 1,000-event fixture run in CI. The SQL query
 materializes candidate pairs as a correctness check. Its runtime says
 nothing about StrataDB throughput.
+
+### Replay in Mercury
+
+Append `--snapshots` after the new journal path to export a tab-separated
+bid at each trade arrival. Rows follow journal sequence, even when exchange
+timestamps arrive out of order. `NA` means there was no visible bid.
+No sizes or fills are inferred.
+
+```sh
+cargo run --quiet --example quotes -- "$(mktemp -d)/session.wal" --snapshots \
+  < examples/quotes/session.tsv > bids.tsv
+```

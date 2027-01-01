@@ -72,16 +72,32 @@ fn ingest(log: &mut Journal, input: impl BufRead) -> Result<Vec<Trade>> {
 }
 
 fn main() -> Result<()> {
-    let path = env::args_os().nth(1).ok_or("provide a new journal path")?;
+    let mut args = env::args_os().skip(1);
+    let path = args.next().ok_or("provide a new journal path")?;
+    let export = match args.next() {
+        None => false,
+        Some(flag) if flag == "--snapshots" && args.next().is_none() => true,
+        _ => return Err("usage: quotes JOURNAL [--snapshots]".into()),
+    };
     let trades = ingest(&mut Journal::create(&path)?, io::stdin().lock())?;
     let recovered = Journal::read(path)?;
+    if export {
+        println!("snapshot\tsymbol\texchange_time\tbid_ticks");
+    }
     for trade in trades {
         let restored = bid(&recovered, &trade.symbol, trade.time, trade.snapshot)?;
         if restored != trade.bid {
             return Err(format!("replay mismatch at {}", trade.snapshot).into());
         }
         let ticks = restored.map_or_else(|| "NA".to_string(), |v| v.to_string());
-        println!("{}\t{}", trade.snapshot, ticks);
+        if export {
+            println!(
+                "{}\t{}\t{}\t{}",
+                trade.snapshot, trade.symbol, trade.time, ticks
+            );
+        } else {
+            println!("{}\t{}", trade.snapshot, ticks);
+        }
     }
     Ok(())
 }

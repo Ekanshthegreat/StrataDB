@@ -162,6 +162,25 @@ impl Run {
         end: &[u8],
         at: u64,
     ) -> io::Result<impl Iterator<Item = io::Result<(&'a [u8], Vec<u8>)>> + 'a> {
+        use std::ops::Bound::Excluded;
+        self.validate_snapshot(at)?;
+        if start > end {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "reversed range",
+            ));
+        }
+        Ok(self.visible_range(start, Excluded(end), at))
+    }
+
+    /// Scan [start, end) from the greatest key down. Taking the first N rows
+    /// reads only the suffix needed, even when the range spans the whole run.
+    pub fn scan_rev_at<'a>(
+        &'a mut self,
+        start: &[u8],
+        end: &[u8],
+        at: u64,
+    ) -> io::Result<impl Iterator<Item = io::Result<(&'a [u8], Vec<u8>)>> + 'a> {
         use std::ops::Bound::{Excluded, Included};
         self.validate_snapshot(at)?;
         if start > end {
@@ -170,12 +189,72 @@ impl Run {
                 "reversed range",
             ));
         }
-        let mut keys = self
+        let keys = self
             .index
             .range::<[u8], _>((Included(start), Excluded(end)));
-        let reader = &mut self.reader;
+        Ok(Self::visible_rows(&mut self.reader, keys.rev(), at))
+    }
+
+    /// Stream a byte prefix at a historical snapshot. An empty prefix scans all keys.
+    pub fn scan_prefix_at<'a>(
+        &'a mut self,
+        prefix: &[u8],
+        at: u64,
+    ) -> io::Result<impl Iterator<Item = io::Result<(&'a [u8], Vec<u8>)>> + 'a> {
+        self.validate_snapshot(at)?;
+        let keys = Self::prefix_keys(&self.index, prefix);
+        Ok(Self::visible_rows(&mut self.reader, keys, at))
+    }
+
+    /// Read the largest visible keys for a prefix first, without buffering values.
+    pub fn scan_prefix_rev_at<'a>(
+        &'a mut self,
+        prefix: &[u8],
+        at: u64,
+    ) -> io::Result<impl Iterator<Item = io::Result<(&'a [u8], Vec<u8>)>> + 'a> {
+        self.validate_snapshot(at)?;
+        let keys = Self::prefix_keys(&self.index, prefix);
+        Ok(Self::visible_rows(&mut self.reader, keys.rev(), at))
+    }
+
+    fn prefix_keys<'a>(
+        index: &'a BTreeMap<Vec<u8>, Vec<Location>>,
+        prefix: &[u8],
+    ) -> std::collections::btree_map::Range<'a, Vec<u8>, Vec<Location>> {
+        use std::ops::Bound::{Excluded, Included, Unbounded};
+        // Carry past trailing 0xff bytes. All-0xff prefixes have no upper bound.
+        let mut end = prefix.to_vec();
+        while end.last() == Some(&u8::MAX) {
+            end.pop();
+        }
+        let upper = match end.last_mut() {
+            Some(byte) => {
+                *byte += 1;
+                Excluded(end.as_slice())
+            }
+            None => Unbounded,
+        };
+        index.range::<[u8], _>((Included(prefix), upper))
+    }
+
+    fn visible_range<'a>(
+        &'a mut self,
+        start: &[u8],
+        end: std::ops::Bound<&[u8]>,
+        at: u64,
+    ) -> impl Iterator<Item = io::Result<(&'a [u8], Vec<u8>)>> + 'a {
+        use std::ops::Bound::Included;
+        let keys = self.index.range::<[u8], _>((Included(start), end));
+        Self::visible_rows(&mut self.reader, keys, at)
+    }
+
+    fn visible_rows<'a>(
+        reader: &'a mut BufReader<File>,
+        mut keys: impl Iterator<Item = (&'a Vec<u8>, &'a Vec<Location>)> + 'a,
+        at: u64,
+    ) -> impl Iterator<Item = io::Result<(&'a [u8], Vec<u8>)>> + 'a {
         let mut failed = false;
-        Ok(std::iter::from_fn(move || {
+        std::iter::from_fn(move || {
             if failed {
                 return None;
             }
@@ -190,7 +269,41 @@ impl Run {
                 }
             }
             None
-        }))
+        })
+    }
+
+    /// Last visible key in [start, through] at the requested snapshot.
+    /// Seek from the upper bound so an as-of lookup skips older values.
+    pub fn last_at(
+        &mut self,
+        start: &[u8],
+        through: &[u8],
+        at: u64,
+    ) -> io::Result<Option<(&[u8], Vec<u8>)>> {
+        use std::ops::Bound::Included;
+        self.validate_snapshot(at)?;
+        if start > through {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "reversed range",
+            ));
+        }
+        let keys = self
+            .index
+            .range::<[u8], _>((Included(start), Included(through)));
+        Self::visible_rows(&mut self.reader, keys.rev(), at)
+            .next()
+            .transpose()
+    }
+
+    /// Highest sequence stored in this run, or zero for an empty run.
+    pub fn snapshot(&self) -> u64 {
+        self.snapshot
+    }
+
+    /// Read the latest version without requiring the original WAL.
+    pub fn get(&mut self, key: &[u8]) -> io::Result<Option<Vec<u8>>> {
+        self.get_at(key, self.snapshot())
     }
 
     /// Binary search the version index and read at most one value frame.

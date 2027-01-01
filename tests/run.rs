@@ -33,6 +33,18 @@ fn reordered_history_matches_every_memtable_snapshot() {
                 .collect::<Vec<_>>(),
             expected
         );
+        let tail = run
+            .scan_rev_at(&[1], &[6], at)
+            .unwrap()
+            .take(3)
+            .collect::<std::io::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(
+            tail.iter()
+                .map(|(k, v)| (*k, v.as_slice()))
+                .collect::<Vec<_>>(),
+            expected.into_iter().rev().take(3).collect::<Vec<_>>()
+        );
         for key in 0..8 {
             let result = run.get_at(&[key], at).unwrap();
             assert_eq!(result.as_deref(), table.get_at(&[key], at).unwrap());
@@ -149,4 +161,92 @@ fn failed_checkpoint_preserves_previous_generation_and_removes_staging_file() {
     assert_eq!(run.get_at(&[1], 1).unwrap(), Some(vec![42]));
     assert!(run.get_at(&[2], 2).is_err());
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn reopened_run_uses_its_own_snapshot_for_latest_reads() {
+    let path = std::env::temp_dir().join(format!("strata-latest-{}", std::process::id()));
+    let mut table = MemTable::default();
+    table.put(vec![1], vec![10]).unwrap();
+    table.put(vec![2], vec![]).unwrap();
+    table.delete(vec![1]).unwrap();
+    Run::write(&path, &table).unwrap();
+    table.put(vec![1], vec![20]).unwrap();
+
+    let mut run = Run::open(&path).unwrap();
+    assert_eq!(run.snapshot(), 3);
+    assert_eq!(run.get(&[1]).unwrap(), None);
+    assert_eq!(run.get(&[2]).unwrap(), Some(vec![]));
+    assert_eq!(run.get_at(&[1], 1).unwrap(), Some(vec![10]));
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn prefix_scans_handle_carry_and_historical_deletes() {
+    let path = std::env::temp_dir().join(format!("strata-prefix-{}", std::process::id()));
+    let mut table = MemTable::default();
+    let keys = [
+        vec![1],
+        vec![1, 255],
+        vec![1, 255, 0],
+        vec![2],
+        vec![255, 255],
+    ];
+    for key in &keys {
+        table.put(key.clone(), key.clone()).unwrap();
+    }
+    table.delete(vec![1, 255]).unwrap();
+    Run::write(&path, &table).unwrap();
+    let mut run = Run::open(&path).unwrap();
+    for at in 0..=table.snapshot() {
+        for prefix in [&[][..], &[1], &[1, 255], &[3], &[255], &[255, 255]] {
+            let actual = run
+                .scan_prefix_at(prefix, at)
+                .unwrap()
+                .map(|row| row.unwrap().1)
+                .collect::<Vec<_>>();
+            let expected = keys
+                .iter()
+                .filter(|key| key.starts_with(prefix))
+                .filter_map(|key| table.get_at(key, at).unwrap().map(<[u8]>::to_vec))
+                .collect::<Vec<_>>();
+            let reverse = run
+                .scan_prefix_rev_at(prefix, at)
+                .unwrap()
+                .map(|row| row.unwrap().1)
+                .collect::<Vec<_>>();
+            assert!(reverse.iter().eq(expected.iter().rev()));
+            assert_eq!(actual, expected);
+        }
+    }
+    assert!(run.scan_prefix_rev_at(&[], table.snapshot() + 1).is_err());
+    assert!(run.scan_prefix_at(&[], table.snapshot() + 1).is_err());
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn last_visible_key_matches_memory_across_deletes_and_reinserts() {
+    let path = std::env::temp_dir().join(format!("strata-last-{}", std::process::id()));
+    let mut table = MemTable::default();
+    table.put(vec![1], vec![10]).unwrap();
+    table.put(vec![3], vec![30]).unwrap();
+    table.delete(vec![3]).unwrap();
+    table.put(vec![4], vec![40]).unwrap();
+    table.put(vec![3], vec![]).unwrap();
+    Run::write(&path, &table).unwrap();
+    let mut run = Run::open(&path).unwrap();
+    for at in 0..=table.snapshot() {
+        for start in 0..=5 {
+            for end in start..=5 {
+                let result = run.last_at(&[start], &[end], at).unwrap();
+                assert_eq!(
+                    result.as_ref().map(|(k, v)| (*k, v.as_slice())),
+                    table.last_at(&[start], &[end], at).unwrap()
+                );
+            }
+        }
+    }
+    assert!(run.last_at(&[2], &[1], 0).is_err());
+    assert!(run.last_at(&[], &[4], table.snapshot() + 1).is_err());
+    fs::remove_file(path).unwrap();
 }

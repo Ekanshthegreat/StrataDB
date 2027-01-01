@@ -49,4 +49,13 @@ The [write-ahead log codec](src/wal.rs) checks record lengths and checksums.
 Full-log replay rebuilds history from bytes and rejects gaps or torn records.
 The [restart test](tests/restart.rs) follows a key across two processes and checks that damaged files stay untouched.
 
+## Read the last 16 quotes
+
+`cargo run --release --example prefix_bench` compares a forward scan retaining
+16 rows with a reverse scan that stops after 16 visible keys. Both must return
+the same expected keys and values before and after deleting the last ten quotes.
+Keys use big-endian sequence numbers. The run has 10,000 keys and is opened
+before timing. Each CSV row reports one forward read and the per-read average
+of 100 reverse reads in nanoseconds, alternating which runs first.
+
 [MIT](LICENSE)
