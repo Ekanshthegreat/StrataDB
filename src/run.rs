@@ -9,6 +9,10 @@ use std::{
     path::Path,
 };
 
+mod layers;
+pub use layers::RunSet;
+
+const DELTA: &[u8; 4] = b"STD1";
 const MAGIC: &[u8; 4] = b"STR1";
 
 struct Location {
@@ -77,11 +81,31 @@ impl Run {
     }
 
     fn write_file(file: File, table: &MemTable) -> io::Result<()> {
+        Self::write_versions(file, table, 0)
+    }
+
+    /// Flush only (base, snapshot] from the same cumulative history.
+    /// A delta is readable only with its predecessors through RunSet.
+    pub fn write_delta(path: impl AsRef<Path>, table: &MemTable, base: u64) -> io::Result<()> {
+        if base == 0 || base >= table.snapshot() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "expected a nonempty delta after a base run",
+            ));
+        }
+        Self::write_versions(File::create_new(path)?, table, base)
+    }
+
+    fn write_versions(file: File, table: &MemTable, base: u64) -> io::Result<()> {
         let mut out = BufWriter::new(file);
-        out.write_all(MAGIC)?;
+        out.write_all(if base == 0 { MAGIC } else { DELTA })?;
         out.write_all(&table.snapshot().to_le_bytes())?;
+        if base != 0 {
+            out.write_all(&base.to_le_bytes())?;
+        }
         for (key, versions) in &table.entries {
-            for version in versions {
+            let start = versions.partition_point(|v| v.sequence <= base);
+            for version in &versions[start..] {
                 let record = wal::Record {
                     key: key.clone(),
                     value: version.value.clone(),
@@ -98,36 +122,47 @@ impl Run {
     }
 
     pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
+        Self::open_after(path, 0)
+    }
+
+    fn open_after(path: impl AsRef<Path>, base: u64) -> io::Result<Self> {
         let mut reader = BufReader::new(File::open(path)?);
         let mut header = [0; 12];
         reader.read_exact(&mut header)?;
-        if &header[..4] != MAGIC {
+        if &header[..4] != if base == 0 { MAGIC } else { DELTA } {
             return Err(invalid("unknown run format"));
         }
         let snapshot = u64::from_le_bytes(header[4..].try_into().unwrap());
-        // Bound the temporary sequence table by file size before trusting the count.
+        if base != 0 {
+            let mut previous = [0; 8];
+            reader.read_exact(&mut previous)?;
+            if u64::from_le_bytes(previous) != base || snapshot <= base {
+                return Err(invalid("gap or overlap between runs"));
+            }
+        }
+        let count = snapshot - base;
         let payload = reader
             .get_ref()
             .metadata()?
             .len()
-            .saturating_sub(header.len() as u64);
-        if snapshot > payload / (wal::HEADER as u64 + 4) {
+            .saturating_sub(reader.stream_position()?);
+        if count > payload / (wal::HEADER as u64 + 4) {
             return Err(invalid("record count exceeds run size"));
         }
-        let mut seen =
-            vec![false; usize::try_from(snapshot).map_err(|_| invalid("run too large"))?];
+        let mut seen = vec![false; usize::try_from(count).map_err(|_| invalid("run too large"))?];
         let mut index: BTreeMap<Vec<u8>, Vec<Location>> = BTreeMap::new();
-        for _ in 0..snapshot {
+        for _ in 0..count {
             let offset = reader.stream_position()?;
             let record = read_record(&mut reader)?;
-            if record.sequence > snapshot
+            if record.sequence <= base
+                || record.sequence > snapshot
                 || index.last_key_value().is_some_and(|(k, _)| k > &record.key)
             {
                 return Err(invalid("invalid run order or sequence"));
             }
-            // The codec rejects zero. A full history contains each revision once,
+            // The codec rejects zero. Each run contains each revision once,
             // even when neighboring frames belong to different keys.
-            let present = &mut seen[(record.sequence - 1) as usize];
+            let present = &mut seen[(record.sequence - base - 1) as usize];
             if *present {
                 return Err(invalid("duplicate sequence"));
             }

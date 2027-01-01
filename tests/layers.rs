@@ -1,0 +1,72 @@
+use std::{fs, path::PathBuf};
+use stratadb::{
+    run::{Run, RunSet},
+    MemTable,
+};
+
+struct Fixture(PathBuf);
+impl Fixture {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("strata-layers-{}-{name}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        Self(dir)
+    }
+    fn files(&self) -> [PathBuf; 3] {
+        ["base", "second", "third"].map(|f| self.0.join(f))
+    }
+    fn build(&self) -> MemTable {
+        let [a, b, c] = self.files();
+        let mut t = MemTable::default();
+        for i in 0..90u8 {
+            let k = vec![i % 7];
+            if i % 4 == 0 {
+                t.delete(k).unwrap();
+            } else {
+                t.put(k, vec![i]).unwrap();
+            }
+            match i {
+                29 => Run::write(&a, &t).unwrap(),
+                59 => Run::write_delta(&b, &t, 30).unwrap(),
+                89 => Run::write_delta(&c, &t, 60).unwrap(),
+                _ => {}
+            }
+        }
+        t
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn point_reads_match_history_across_flushes() {
+    let f = Fixture::new("point");
+    let table = f.build();
+    let mut runs = RunSet::open(f.files()).unwrap();
+    assert_eq!(runs.snapshot(), table.snapshot());
+    for at in 0..=table.snapshot() {
+        for k in 0..8 {
+            assert_eq!(
+                runs.get_at(&[k], at).unwrap().as_deref(),
+                table.get_at(&[k], at).unwrap()
+            );
+        }
+    }
+    assert!(runs.get_at(&[0], 91).is_err());
+}
+
+#[test]
+fn reject_gaps_duplicates_and_orphan_deltas() {
+    let f = Fixture::new("gap");
+    let t = f.build();
+    let [a, b, c] = f.files();
+    assert!(Run::open(&b).is_err());
+    assert!(RunSet::open([&a, &c]).is_err());
+    assert!(RunSet::open([&a, &b, &b]).is_err());
+    assert!(RunSet::open([&b, &c]).is_err());
+    let empty = f.0.join("empty");
+    assert!(Run::write_delta(&empty, &t, 90).is_err());
+    assert!(!empty.exists());
+}
