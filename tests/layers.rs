@@ -94,3 +94,30 @@ fn range_merge_matches_all_snapshots_and_bounds() {
     assert!(runs.scan_at(b"z", b"a", 1).is_err());
     assert!(runs.scan_at(b"a", b"z", 91).is_err());
 }
+
+#[cfg(unix)]
+#[test]
+fn compaction_preserves_history_and_does_not_replace_a_good_run_on_failure() {
+    let f = Fixture::new("compact");
+    let table = f.build();
+    let mut runs = RunSet::open(f.files()).unwrap();
+    let published = f.0.join("current.run");
+    let reference = f.0.join("reference");
+    Run::write(&reference, &table).unwrap();
+    runs.compact(&f.0).unwrap();
+    let bytes = fs::read(&reference).unwrap();
+    assert_eq!(fs::read(&published).unwrap(), bytes);
+    let mut reopened = Run::open(&published).unwrap();
+    for at in 0..=90 {
+        for k in 0..7 {
+            assert_eq!(
+                reopened.get_at(&[k], at).unwrap(),
+                runs.get_at(&[k], at).unwrap()
+            );
+        }
+    }
+    fs::write(&f.files()[1], []).unwrap();
+    assert!(runs.compact(&f.0).is_err());
+    assert_eq!(fs::read(&published).unwrap(), bytes);
+    assert_eq!(fs::read_dir(&f.0).unwrap().count(), 5);
+}

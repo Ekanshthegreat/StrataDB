@@ -126,3 +126,37 @@ impl RunSet {
         }))
     }
 }
+
+#[cfg(unix)]
+impl RunSet {
+    /// Install a full current.run. Keep every historical version and tombstone.
+    /// Input descriptors remain valid. The caller owns retirement of old files.
+    pub fn compact(&mut self, directory: impl AsRef<Path>) -> io::Result<()> {
+        use std::io::{BufWriter, Seek, SeekFrom, Write};
+        Run::install(directory.as_ref(), |file| {
+            let mut out = BufWriter::new(file);
+            out.write_all(super::MAGIC)?;
+            out.write_all(&self.snapshot.to_le_bytes())?;
+            let (indexes, mut readers): (Vec<_>, Vec<_>) = self
+                .runs
+                .iter_mut()
+                .map(|run| (&run.index, &mut run.reader))
+                .unzip();
+            for (key, i, versions) in merge(indexes.into_iter(), b"") {
+                let reader = &mut readers[i];
+                reader.seek(SeekFrom::Start(versions[0].offset))?;
+                for location in versions {
+                    let record = super::read_record(reader)?;
+                    if record.key != key || record.sequence != location.sequence {
+                        return Err(invalid("run changed during compaction"));
+                    }
+                    let frame = crate::wal::encode(&record)
+                        .map_err(|_| invalid("invalid record during compaction"))?;
+                    out.write_all(&frame)?;
+                }
+            }
+            out.flush()?;
+            out.get_ref().sync_all()
+        })
+    }
+}

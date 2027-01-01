@@ -56,11 +56,15 @@ impl Run {
     /// This standalone checkpoint never retires or truncates the journal.
     #[cfg(unix)]
     pub fn publish(directory: impl AsRef<Path>, table: &MemTable) -> io::Result<()> {
+        Self::install(directory.as_ref(), |file| Self::write_file(file, table))
+    }
+
+    #[cfg(unix)]
+    fn install(directory: &Path, write: impl FnOnce(File) -> io::Result<()>) -> io::Result<()> {
         use std::fs;
         use std::sync::atomic::{AtomicU64, Ordering};
         static NEXT: AtomicU64 = AtomicU64::new(0);
 
-        let directory = directory.as_ref();
         let parent = File::open(directory)?;
         let (path, file) = loop {
             let id = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -71,8 +75,7 @@ impl Run {
                 Err(err) => return Err(err),
             }
         };
-        let publish = Self::write_file(file, table)
-            .and_then(|()| fs::rename(&path, directory.join("current.run")));
+        let publish = write(file).and_then(|()| fs::rename(&path, directory.join("current.run")));
         if let Err(err) = publish {
             let _ = fs::remove_file(path);
             return Err(err);
