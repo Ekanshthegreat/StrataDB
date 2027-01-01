@@ -47,3 +47,82 @@ impl RunSet {
         Ok(None)
     }
 }
+
+// One cursor per file. The heap orders equal keys by file number, so the
+// version lists for each key arrive in increasing sequence order.
+fn merge<'a>(
+    indexes: impl Iterator<Item = &'a std::collections::BTreeMap<Vec<u8>, Vec<super::Location>>>,
+    start: &[u8],
+) -> impl Iterator<Item = (&'a [u8], usize, &'a [super::Location])> {
+    use std::cmp::Reverse;
+    use std::collections::BinaryHeap;
+    use std::ops::Bound::{Included, Unbounded};
+    let mut cursors: Vec<_> = indexes
+        .map(|index| index.range::<[u8], _>((Included(start), Unbounded)))
+        .collect();
+    let mut heap = BinaryHeap::new();
+    for (i, cursor) in cursors.iter().enumerate() {
+        if let Some((key, _)) = cursor.clone().next() {
+            heap.push(Reverse((key, i)));
+        }
+    }
+    std::iter::from_fn(move || {
+        let Reverse((key, i)) = heap.pop()?;
+        let (_, versions) = cursors[i].next().unwrap();
+        if let Some((next, _)) = cursors[i].clone().next() {
+            heap.push(Reverse((next, i)));
+        }
+        Some((key.as_slice(), i, versions.as_slice()))
+    })
+}
+
+impl RunSet {
+    /// Scan [start, end) with at most one value read per distinct key.
+    pub fn scan_at<'a>(
+        &'a mut self,
+        start: &[u8],
+        end: &[u8],
+        at: u64,
+    ) -> io::Result<impl Iterator<Item = io::Result<(&'a [u8], Vec<u8>)>> + 'a> {
+        self.runs.last().unwrap().validate_snapshot(at)?;
+        if start > end {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "reversed range",
+            ));
+        }
+        let (indexes, mut readers): (Vec<_>, Vec<_>) = self
+            .runs
+            .iter_mut()
+            .map(|r| (&r.index, &mut r.reader))
+            .unzip();
+        let mut rows = merge(indexes.into_iter(), start).peekable();
+        let end = end.to_vec();
+        let mut failed = false;
+        Ok(std::iter::from_fn(move || {
+            while !failed {
+                let (key, i, versions) = rows.next()?;
+                if key >= end.as_slice() {
+                    failed = true;
+                    return None;
+                }
+                let mut selected = (i, versions);
+                while rows.peek().is_some_and(|row| row.0 == key) {
+                    let (_, j, later) = rows.next().unwrap();
+                    if later[0].sequence <= at {
+                        selected = (j, later);
+                    }
+                }
+                match Run::read_visible(readers[selected.0], key, selected.1, at) {
+                    Ok(Some(value)) => return Some(Ok((key, value))),
+                    Ok(None) => continue,
+                    Err(err) => {
+                        failed = true;
+                        return Some(Err(err));
+                    }
+                }
+            }
+            None
+        }))
+    }
+}

@@ -70,3 +70,27 @@ fn reject_gaps_duplicates_and_orphan_deltas() {
     assert!(Run::write_delta(&empty, &t, 90).is_err());
     assert!(!empty.exists());
 }
+
+#[test]
+fn range_merge_matches_all_snapshots_and_bounds() {
+    let f = Fixture::new("scan");
+    let table = f.build();
+    let mut runs = RunSet::open(f.files()).unwrap();
+    for at in 0..=table.snapshot() {
+        for (lo, hi) in [(0, 7), (2, 5), (3, 3), (8, 9)] {
+            let rows = runs
+                .scan_at(&[lo], &[hi], at)
+                .unwrap()
+                .collect::<std::io::Result<Vec<_>>>()
+                .unwrap();
+            assert_eq!(
+                rows.iter()
+                    .map(|(k, v)| (*k, v.as_slice()))
+                    .collect::<Vec<_>>(),
+                table.scan_at(&[lo], &[hi], at).unwrap()
+            );
+        }
+    }
+    assert!(runs.scan_at(b"z", b"a", 1).is_err());
+    assert!(runs.scan_at(b"a", b"z", 91).is_err());
+}
