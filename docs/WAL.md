@@ -63,3 +63,18 @@ Across three alternating runs per binary on one Mac, median peak RSS was
 27,869,184 bytes at c28986a and 1,622,016 bytes with streaming verification.
 Both binaries reported 500,000 records. Inspection still reads the entire
 file. Range scans still build the in-memory history. Point reads retain only the matching value.
+
+### Incremental immutable runs
+
+Write a full base with `Run::write`. After more mutations to the same
+cumulative memtable, call `Run::write_delta(path, &table, previous_snapshot)`.
+A delta stores STD1, the ending sequence and the excluded base sequence
+(both little-endian u64), then sorted WAL frames for that interval.
+
+Open files oldest first with `RunSet::open`. The reader rejects gaps and
+overlaps but cannot detect files from different databases with compatible
+sequence numbers. Point and range reads keep deletes visible to the merge.
+On Unix, `compact(directory)` installs a complete STR1 file as `current.run`.
+It preserves historical snapshots, including tombstones. Reopen that file
+alone before appending new deltas. No automatic file discovery, WAL truncation
+or removal of obsolete versions occurs.
