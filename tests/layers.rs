@@ -169,3 +169,38 @@ fn compacted_base_accepts_new_deltas_while_old_readers_keep_their_view() {
         }
     }
 }
+
+#[test]
+fn layered_prefix_scans_match_a_full_run_at_every_snapshot() {
+    let f = Fixture::new("prefix");
+    let [base, delta, full] = f.files();
+    let mut t = MemTable::default();
+    for key in [&b"a\xff"[..], b"a\xffx", b"b", b"\xff", b"\xff\xffx"] {
+        t.put(key.to_vec(), vec![1]).unwrap();
+    }
+    Run::write(&base, &t).unwrap();
+    let cut = t.snapshot();
+    t.delete(b"a\xff".to_vec()).unwrap();
+    t.put(b"\xff".to_vec(), vec![2]).unwrap();
+    t.put(b"\xff\xff".to_vec(), vec![3]).unwrap();
+    Run::write_delta(&delta, &t, cut).unwrap();
+    Run::write(&full, &t).unwrap();
+    let mut runs = RunSet::open([base, delta]).unwrap();
+    let mut reference = Run::open(full).unwrap();
+    for at in 0..=t.snapshot() {
+        for prefix in [&b""[..], b"a\xff", b"missing", b"\xff", b"\xff\xff"] {
+            let actual = runs
+                .scan_prefix_at(prefix, at)
+                .unwrap()
+                .collect::<std::io::Result<Vec<_>>>()
+                .unwrap();
+            let expected = reference
+                .scan_prefix_at(prefix, at)
+                .unwrap()
+                .collect::<std::io::Result<Vec<_>>>()
+                .unwrap();
+            assert_eq!(actual, expected, "prefix={prefix:?} at={at}");
+        }
+    }
+    assert!(runs.scan_prefix_at(b"", t.snapshot() + 1).is_err());
+}

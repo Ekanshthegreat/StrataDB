@@ -91,18 +91,39 @@ impl RunSet {
                 "reversed range",
             ));
         }
+        let end = end.to_vec();
+        self.scan_from(start, at, move |key| key < end.as_slice())
+    }
+
+    /// Merge a byte prefix across files without constructing a sentinel key.
+    /// An empty prefix includes every visible key.
+    pub fn scan_prefix_at<'a>(
+        &'a mut self,
+        prefix: &[u8],
+        at: u64,
+    ) -> io::Result<impl Iterator<Item = io::Result<(&'a [u8], Vec<u8>)>> + 'a> {
+        self.runs.last().unwrap().validate_snapshot(at)?;
+        let bound = prefix.to_vec();
+        self.scan_from(prefix, at, move |key| key.starts_with(&bound))
+    }
+
+    fn scan_from<'a>(
+        &'a mut self,
+        start: &[u8],
+        at: u64,
+        in_range: impl Fn(&[u8]) -> bool + 'a,
+    ) -> io::Result<impl Iterator<Item = io::Result<(&'a [u8], Vec<u8>)>> + 'a> {
         let (indexes, mut readers): (Vec<_>, Vec<_>) = self
             .runs
             .iter_mut()
             .map(|r| (&r.index, &mut r.reader))
             .unzip();
         let mut rows = merge(indexes.into_iter(), start).peekable();
-        let end = end.to_vec();
         let mut failed = false;
         Ok(std::iter::from_fn(move || {
             while !failed {
                 let (key, i, versions) = rows.next()?;
-                if key >= end.as_slice() {
+                if !in_range(key) {
                     failed = true;
                     return None;
                 }
